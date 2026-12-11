@@ -21,7 +21,8 @@ Main arguments and defaults:
     without the forward position controller or interpolation node.
     input_rate_hz:=100.0: expected target frequency; valid range: 0 < Hz <= 500.
     linear/cubic use 1/input_rate_hz as the transition time; match the actual input rate.
-    ruckig_target_mode:=waypoint keeps rest-to-rest targets; stream is explicit opt-in.
+    ruckig_target_mode:=stream (default) tracks a continuous target stream;
+    waypoint plans rest-to-rest moves to each target.
     In stream mode input_rate_hz supplies the reference period and the target timeout
     returns to hold after a dropout. Target velocity is the step over whole input
     periods (arrival jitter ignored), so input_rate_hz must match the publisher.
@@ -265,7 +266,7 @@ def generate_launch_description():
         DeclareLaunchArgument("method", default_value="quintic", choices=["linear", "cubic", "ruckig", "quintic"]),
         DeclareLaunchArgument("ruckig_target_mode", default_value="stream",
                               choices=["waypoint", "stream"],
-                              description="Ruckig target semantics; stream is opt-in"),
+                              description="Ruckig target semantics: stream (continuous targets) or waypoint (rest-to-rest)"),
         DeclareLaunchArgument("ruckig_target_timeout", default_value="0.2",
                               description="Seconds without a stream target before hold"),
         OpaqueFunction(function=launch_setup),
