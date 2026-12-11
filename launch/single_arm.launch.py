@@ -83,6 +83,10 @@ def launch_setup(context):
         namespace=f"{namespace}/{side}", parameters=[controllers],
         remappings=[("robot_description", f"{prefix}/{side}/robot_description")],
         output="screen",
+        # fanuc_driver 2.5.0 replaces rclcpp's SIGINT handler without chaining it (FanucClient::
+        # signalHandler only stops streaming), so this process ignores SIGINT. Send SIGTERM after
+        # 1 s instead of the default 5 s; rclcpp then shuts down normally.
+        sigterm_timeout="1",
     )
     forward_spawners = [
         Node(

@@ -111,12 +111,20 @@ def launch_setup(context):
         namespace=f"{namespace}/right", parameters=[controllers],
         remappings=[("robot_description", f"{prefix}/right/robot_description")],
         output="screen",
+        # fanuc_driver 2.5.0 replaces rclcpp's SIGINT handler without chaining it (FanucClient::
+        # signalHandler only stops streaming), so this process ignores SIGINT. Send SIGTERM after
+        # 1 s instead of the default 5 s; rclcpp then shuts down normally.
+        sigterm_timeout="1",
     )
     robot2 = Node(
         package="controller_manager", executable="ros2_control_node",
         namespace=f"{namespace}/left", parameters=[controllers],
         remappings=[("robot_description", f"{prefix}/left/robot_description")],
         output="screen",
+        # fanuc_driver 2.5.0 replaces rclcpp's SIGINT handler without chaining it (FanucClient::
+        # signalHandler only stops streaming), so this process ignores SIGINT. Send SIGTERM after
+        # 1 s instead of the default 5 s; rclcpp then shuts down normally.
+        sigterm_timeout="1",
     )
     forward_spawners = [
         Node(
