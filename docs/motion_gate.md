@@ -64,6 +64,42 @@ publishes the latched description; run the interpolator next to it with
   from slow tests (lag about 90 ms at the 1000 mm/s clamp); recalibrate them with
   faster motion.
 
+## Recovery after the pendant or an e-stop
+
+Enabling the teach pendant, an alarm or an e-stop ends Stream Motion on the
+controller. After RESET, `motion_possible` stays false and the FANUC driver does
+not reconnect, so the gate stays in `WAIT`. Verified on 2026-12-11: the arm stops
+about 0.1° after the last command at 1.4°/s.
+
+**Default (`auto_recover:=false`)**: restart the launch. Enabling the pendant also
+lowers the general override to 10 %; set it back to 100 %.
+
+**`auto_recover:=true`** (physical, non-read-only launches only) starts
+[robot/stream_recovery.py](../src/dual_crx_control/robot/stream_recovery.py). For each arm it
+restarts the stream when all of these hold:
+
+- the arm had motion control earlier in this launch;
+- `motion_possible` is false, and `in_error`, `e_stopped` and `tp_enabled` have been
+  false for 2 s, with a fresh `robot_status`;
+- `robot_status_ext.gen_override` is 100;
+- the collision limiter is not `TRIPPED` or `STOP_FAILED`.
+
+The sequence is: deactivate `forward_position_controller`, set hardware `crx5ia`
+inactive, then active (the driver restarts Stream Motion and holds the measured
+joints), and reactivate the controller. If `motion_possible` is not true 5 s
+later, or any step fails or times out, the arm stays in `WAIT` and the launch must
+be restarted. There is one attempt per interruption.
+
+Verified on hardware (2026-12-11, left arm): with the override at 10 % the node
+refused to restart; 2 s after the override returned to 100 % the hardware was
+reactivated in 0.85 s, `motion_possible` returned, the gate reopened without
+motion, and a ±1° J1 sine then tracked within 0.27°.
+
+The gate then reopens from the measured joints. **A motion sender that is still
+running and publishing targets moves the arm again without a human action.**
+`joint_sine.py` stops for good when the gate closes (verified on hardware); other
+senders were not checked, so stop them before resetting the controller.
+
 ## Stack checks in the launch files
 
 - Before starting any process, `dual_arm.launch.py` and `single_arm.launch.py`
@@ -79,4 +115,5 @@ publishes the latched description; run the interpolator next to it with
 |---|---|
 | [tools/test_interpolation_gate.py](../tools/test_interpolation_gate.py) | gate classification, tracking monitor, step clamp, limits, node state machine (no launch) |
 | [tools/test_motion_gate_launch.py](../tools/test_motion_gate_launch.py) (`MOTION_GATE_LAUNCH_TEST=1`) | mock with limiter stays `WAIT`; second stack refused; mock `ACTIVE`; controller crash stops launch |
+| [tools/test_stream_recovery.py](../tools/test_stream_recovery.py) (mock part: `STREAM_RECOVERY_LAUNCH_TEST=1`) | recovery conditions, service sequence, failures and timeouts; restart sequence against a mock `controller_manager` |
 | [tools/test_single_arm_launch.py](../tools/test_single_arm_launch.py) (`SINGLE_ARM_ROS_MOCK=1`) | full single-arm chain with a synthetic wrench; `TRIPPED` closes the gate |

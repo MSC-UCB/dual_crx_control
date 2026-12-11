@@ -266,6 +266,13 @@ step is limited to 1.5 × max velocity × 2 ms. Motion scripts wait for `ACTIVE`
 If the launch's `ros2_control_node` or `interpolation_node` exits, the whole launch
 shuts down. See [docs/motion_gate.md](docs/motion_gate.md).
 
+After the teach pendant is enabled or an e-stop is pressed, the controller ends
+Stream Motion; after RESET the gate stays in `WAIT` until the launch is restarted.
+With `auto_recover:=true` (off by default), the stream restarts automatically
+2 s after the controller is reset, if the override is 100 % and the collision
+limiter has not tripped. Any motion sender still publishing then moves the arm
+again.
+
 ## Admittance hand guiding GUI
 
 Start your existing `dual_arm.launch.py` or `bimanual_system.launch.py` with motion

@@ -182,6 +182,15 @@ def launch_setup(context):
         limiter_actions = [LogInfo(msg=(
             "Collision force limiter disabled: read_only mode" if read_only else
             "Collision force limiter disabled: collision_force_limit=false"))]
+    recovery_actions = []
+    if LaunchConfiguration("auto_recover").perform(context) == "true":
+        if mock or read_only:
+            recovery_actions = [LogInfo(msg="auto_recover ignored: needs mock:=false and read_only:=false")]
+        else:
+            recovery_actions = [Node(
+                package="dual_crx_control", executable="stream_recovery.py",
+                namespace=namespace, output="screen", respawn=False,
+            )]
     joint_state_merger = Node(
         package="joint_state_publisher", executable="joint_state_publisher",
         namespace=namespace, name="dual_crx_joint_state_merger", output="screen",
@@ -213,6 +222,7 @@ def launch_setup(context):
         *status_spawners,
         *([] if read_only else [interpolation]),
         *limiter_actions,
+        *recovery_actions,
         joint_state_merger,
         robot_state_publisher,
         rviz,
@@ -232,6 +242,9 @@ def generate_launch_description():
         DeclareLaunchArgument("read_only", default_value="false", choices=["true", "false"],
                               description="Disable motion control, command controller and interpolation"),
         DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
+        DeclareLaunchArgument("auto_recover", default_value="false", choices=["true", "false"],
+                              description="Restart Stream Motion automatically after the pendant is disabled "
+                                          "and the controller reset (physical arms only; see docs/motion_gate.md)"),
         DeclareLaunchArgument("collision_force_limit", default_value="true", choices=["true", "false"],
                               description="Latch a dual-arm stop on excessive force; disabled in read-only mode"),
         DeclareLaunchArgument("collision_force_threshold_n", default_value="20.0",

@@ -21,6 +21,7 @@ install(TARGETS _ruckig LIBRARY DESTINATION "${PYTHON_INSTALL_DIR}/${PROJECT_NAM
 install(PROGRAMS
   scripts/admittance_hand_guiding.py
   scripts/collision_force_limiter.py
+  scripts/stream_recovery.py
   scripts/move_to_default_pose.py
   scripts/check_payload.py
   scripts/keyboard_control.py
@@ -85,6 +86,8 @@ if(BUILD_TESTING)
   ament_add_pytest_test(quintic tools/test_quintic.py TIMEOUT 60)
   ament_add_pytest_test(controller_limits tools/test_controller_limits.py TIMEOUT 30)
   ament_add_pytest_test(payload_check tools/test_payload_check.py TIMEOUT 60)
+  ament_add_pytest_test(stream_recovery tools/test_stream_recovery.py TIMEOUT 120
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   ament_add_pytest_test(interpolation_gate tools/test_interpolation_gate.py TIMEOUT 60
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
   ament_add_pytest_test(ruckig_mock_launch tools/test_ruckig_mock_launch.py TIMEOUT 90
