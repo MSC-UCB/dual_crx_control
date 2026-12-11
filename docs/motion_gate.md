@@ -77,8 +77,13 @@ controller. After RESET, `motion_possible` stays false and the FANUC driver does
 not reconnect, so the gate stays in `WAIT`. Verified on 2026-12-11: the arm stops
 about 0.1° after the last command at 1.4°/s.
 
-**Default (`auto_recover:=false`)**: restart the launch. Enabling the pendant also
-lowers the general override to 10 %; set it back to 100 %.
+**Default (`auto_recover:=false`)**: restart the launch.
+
+**Override.** Enabling the pendant lowers the general override to
+`$SCR.$TPENBLEOVRD` (10 % on both controllers). It does not need to be set back
+by hand for ROS: starting Stream Motion (a launch, or the restart below) sets it
+to 100 %. Do not change the override while ROS is controlling the arm: the
+controller raises MOTN-606 and ends the stream (verified 2026-12-11).
 
 **`auto_recover:=true`** (physical, non-read-only launches only) starts
 [robot/stream_recovery.py](../src/dual_crx_control/robot/stream_recovery.py). For each arm it
@@ -87,7 +92,6 @@ restarts the stream when all of these hold:
 - the arm had motion control earlier in this launch;
 - `motion_possible` is false, and `in_error`, `e_stopped` and `tp_enabled` have been
   false for 2 s, with a fresh `robot_status`;
-- `robot_status_ext.gen_override` is 100;
 - the collision limiter is not `TRIPPED` or `STOP_FAILED`.
 
 The sequence is: deactivate `forward_position_controller`, set hardware `crx5ia`
@@ -96,10 +100,11 @@ joints), and reactivate the controller. If `motion_possible` is not true 5 s
 later, or any step fails or times out, the arm stays in `WAIT` and the launch must
 be restarted. There is one attempt per interruption.
 
-Verified on hardware (2026-12-11, left arm): with the override at 10 % the node
-refused to restart; 2 s after the override returned to 100 % the hardware was
-reactivated in 0.85 s, `motion_possible` returned, the gate reopened without
-motion, and a ±1° J1 sine then tracked within 0.27°.
+Verified on hardware (2026-12-11, left arm): the hardware was reactivated in
+0.85 s, `motion_possible` returned, the gate reopened without motion, and a ±1°
+J1 sine then tracked within 0.27°. The same sequence run by hand at 50 % override
+brought the override back to 100 %. (The first version also waited for a 100 %
+override; that condition was dropped after this check.)
 
 The gate then reopens from the measured joints. **A motion sender that is still
 running and publishing targets moves the arm again without a human action.**

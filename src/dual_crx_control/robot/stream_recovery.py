@@ -9,8 +9,12 @@ for an arm instead:
 1. The arm had motion control earlier in this launch (``motion_possible`` was true).
 2. ``motion_possible`` is false while ``in_error``, ``e_stopped`` and ``tp_enabled``
    have all been false for ``SETTLE_SEC``, and ``robot_status`` is fresh.
-3. The general override is 100 % (enabling the pendant lowers it).
-4. The collision limiter is not TRIPPED or STOP_FAILED (its stop is latched).
+3. The collision limiter is not TRIPPED or STOP_FAILED (its stop is latched).
+
+The general override is not checked. Enabling the pendant lowers it to
+``$SCR.$TPENBLEOVRD`` (10 %), but starting Stream Motion sets it back to 100 %,
+both at launch and in this restart (verified on 2026-12-11). Changing the
+override while the stream runs raises MOTN-606 and ends the stream.
 
 Then it deactivates ``forward_position_controller``, sets the hardware component
 inactive and active again (the driver's ``on_activate`` restarts Stream Motion
@@ -29,10 +33,8 @@ from lifecycle_msgs.msg import State
 
 SETTLE_SEC = 2.0
 STATUS_TIMEOUT_SEC = 0.5
-OVERRIDE_TIMEOUT_SEC = 2.0
 SERVICE_TIMEOUT_SEC = 5.0
 VERIFY_TIMEOUT_SEC = 5.0
-REQUIRED_OVERRIDE = 100
 BLOCKING_LIMITER_STATES = ('TRIPPED', 'STOP_FAILED')
 
 # Arm states.
@@ -127,7 +129,6 @@ class ArmRecovery:
         self.status_at = None
         self.flags = None
         self.clear_since = None
-        self.override, self.override_at = None, None
         self.verify_deadline = None
         self.sequence = None
         self.blocked = None
@@ -137,16 +138,9 @@ class ArmRecovery:
         self.flags = dict(motion_possible=motion_possible, in_error=in_error,
                           e_stopped=e_stopped, tp_enabled=tp_enabled)
 
-    def robot_status_ext(self, now, gen_override):
-        self.override, self.override_at = gen_override, now
-
     def block_reason(self, now, limiter_state):
         if limiter_state in BLOCKING_LIMITER_STATES:
             return f'collision limiter {limiter_state}'
-        if self.override_at is None or now - self.override_at > OVERRIDE_TIMEOUT_SEC:
-            return 'override unknown (robot_status_ext stale)'
-        if self.override != REQUIRED_OVERRIDE:
-            return f'override {self.override}% (set it to {REQUIRED_OVERRIDE}%)'
         return None
 
     def tick(self, now, limiter_state, start):
@@ -206,7 +200,7 @@ def main():
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from std_msgs.msg import String
     from controller_manager_msgs.srv import SetHardwareComponentState, SwitchController
-    from fanuc_msgs.msg import RobotStatus, RobotStatusExt
+    from fanuc_msgs.msg import RobotStatus
 
     from dual_crx_control.robot.joint_config import LIMITER_STATE_TOPIC, arm_topic, declare_active_arms
 
@@ -225,8 +219,6 @@ def main():
                                                    root + '/set_hardware_component_state')}
                 self.create_subscription(RobotStatus, arm_topic(side, 'fanuc_gpio_controller/robot_status'),
                                          partial(self.status, side), 1)
-                self.create_subscription(RobotStatusExt, arm_topic(side, 'fanuc_gpio_controller/robot_status_ext'),
-                                         partial(self.status_ext, side), 1)
             self.create_subscription(String, LIMITER_STATE_TOPIC, self.limiter,
                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
             self.create_timer(0.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
@@ -239,9 +231,6 @@ def main():
             self.arms[side].robot_status(time.monotonic(), motion_possible=msg.motion_possible,
                                          in_error=msg.in_error, e_stopped=msg.e_stopped,
                                          tp_enabled=msg.tp_enabled)
-
-        def status_ext(self, side, msg):
-            self.arms[side].robot_status_ext(time.monotonic(), msg.gen_override)
 
         def limiter(self, msg):
             self.limiter_state = msg.data

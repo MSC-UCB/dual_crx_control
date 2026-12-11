@@ -269,8 +269,10 @@ shuts down. See [docs/motion_gate.md](docs/motion_gate.md).
 After the teach pendant is enabled or an e-stop is pressed, the controller ends
 Stream Motion; after RESET the gate stays in `WAIT` until the launch is restarted.
 With `auto_recover:=true` (off by default), the stream restarts automatically
-2 s after the controller is reset, if the override is 100 % and the collision
-limiter has not tripped. Any motion sender still publishing then moves the arm
+2 s after the controller is reset, unless the collision limiter has tripped.
+Starting Stream Motion sets the override back to 100 %, so it need not be
+adjusted by hand after using the pendant; changing it while ROS controls the arm
+raises MOTN-606 and ends the stream. Any motion sender still publishing then moves the arm
 again.
 
 ## Admittance hand guiding GUI

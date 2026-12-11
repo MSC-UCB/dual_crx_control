@@ -67,12 +67,10 @@ class Harness:
         self.lines = []
         self.limiter = 'ARMED'
 
-    def step(self, flags=None, dt=.05, override=100, auto_complete=True):
+    def step(self, flags=None, dt=.05, auto_complete=True):
         self.now += dt
         if flags is not None:
             self.arm.robot_status(self.now, **flags)
-        if override is not None:
-            self.arm.robot_status_ext(self.now, override)
         if auto_complete:
             complete(self.clients)
         line = self.arm.tick(self.now, self.limiter, lambda t: sr.RestartSequence(self.clients, t))
@@ -138,15 +136,6 @@ def test_latched_limiter_blocks(limiter):
     h.step(OK)
     h.hold(LOST, 5.)
     assert not h.requests and h.lines[-1] == f'not restarting: collision limiter {limiter}'
-
-
-def test_override_must_be_100_percent():
-    h = Harness()
-    h.step(OK)
-    h.hold(LOST, 3., override=10)
-    assert not h.requests and 'override 10%' in h.lines[-1]
-    h.hold(LOST, .1, override=100)
-    assert h.requests
 
 
 def test_stale_status_does_nothing():
@@ -228,7 +217,7 @@ def test_mock_restart_sequence(tmp_path):
     import rclpy
     from rclpy.node import Node
     from controller_manager_msgs.srv import ListControllers, ListHardwareComponents
-    from fanuc_msgs.msg import RobotStatus, RobotStatusExt
+    from fanuc_msgs.msg import RobotStatus
     from std_msgs.msg import String
     from rclpy.qos import DurabilityPolicy, QoSProfile
 
@@ -243,7 +232,6 @@ def test_mock_restart_sequence(tmp_path):
         probe = Node('stream_recovery_probe')
         try:
             status_pub = probe.create_publisher(RobotStatus, '/crx5ia/left/fanuc_gpio_controller/robot_status', 1)
-            ext_pub = probe.create_publisher(RobotStatusExt, '/crx5ia/left/fanuc_gpio_controller/robot_status_ext', 1)
             gate = []
             probe.create_subscription(String, '/crx5ia/interpolation/state', lambda m: gate.append(m.data),
                                       QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -258,7 +246,6 @@ def test_mock_restart_sequence(tmp_path):
                 while time.monotonic() < end:
                     if time.monotonic() >= next_pub:
                         status_pub.publish(RobotStatus(**flags))
-                        ext_pub.publish(RobotStatusExt(gen_override=100))
                         next_pub = time.monotonic() + .05
                     rclpy.spin_once(probe, timeout_sec=.01)
                     if until is not None and until():
