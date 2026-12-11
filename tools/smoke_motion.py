@@ -67,7 +67,7 @@ def main():
         def launch(name, extra, *, source_tool=False):
             stream = (folder / f'{name}.log').open('w')
             streams.append(stream)
-            command = ([sys.executable, str(Path(__file__).resolve().parent / name)]
+            command = ([sys.executable, str(Path(__file__).resolve().parents[1] / 'test' / name)]
                        if source_tool else [str(executables / name)])
             process = subprocess.Popen([*command, *extra], env=env,
                                        stdout=stream, stderr=subprocess.STDOUT)

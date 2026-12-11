@@ -1,9 +1,9 @@
 """Keyboard regression tests; opt into isolated software-only ROS integration.
 
 After sourcing ROS and the built workspace:
-    python3 -m pytest tools/test_keyboard.py
+    python3 -m pytest test/test_keyboard.py
     ROS_DOMAIN_ID=178 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST KEYBOARD_ROS_TEST=1 \
-        python3 -m pytest tools/test_keyboard.py -s
+        python3 -m pytest test/test_keyboard.py -s
 """
 
 import os

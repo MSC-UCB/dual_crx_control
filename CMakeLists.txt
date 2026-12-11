@@ -69,35 +69,35 @@ endif()
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
-  ament_add_pytest_test(single_arm tools/test_single_arm.py TIMEOUT 90
+  ament_add_pytest_test(single_arm test/test_single_arm.py TIMEOUT 90
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=/tmp/dual_crx_matplotlib)
-  ament_add_pytest_test(single_arm_launch tools/test_single_arm_launch.py TIMEOUT 180
+  ament_add_pytest_test(single_arm_launch test/test_single_arm_launch.py TIMEOUT 180
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
-  ament_add_pytest_test(admittance tools/test_admittance_hand_guiding.py TIMEOUT 180
+  ament_add_pytest_test(admittance test/test_admittance_hand_guiding.py TIMEOUT 180
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
-  ament_add_pytest_test(collision_force_limiter tools/test_collision_force_limiter.py TIMEOUT 90
+  ament_add_pytest_test(collision_force_limiter test/test_collision_force_limiter.py TIMEOUT 90
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=183)
-  ament_add_pytest_test(collision_force_launch tools/test_collision_force_launch.py TIMEOUT 180
+  ament_add_pytest_test(collision_force_launch test/test_collision_force_launch.py TIMEOUT 180
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
-  ament_add_pytest_test(initial_pose tools/test_initial_pose.py TIMEOUT 60)
-  ament_add_pytest_test(initial_pose_motion tools/test_initial_pose_motion.py TIMEOUT 60)
-  ament_add_pytest_test(default_pose tools/test_move_to_default_pose.py TIMEOUT 30)
-  ament_add_pytest_test(ruckig_timing tools/test_ruckig_timing.py TIMEOUT 60)
-  ament_add_pytest_test(ruckig_binding tools/test_ruckig_binding.py TIMEOUT 30)
-  ament_add_pytest_test(quintic tools/test_quintic.py TIMEOUT 60)
-  ament_add_pytest_test(controller_limits tools/test_controller_limits.py TIMEOUT 30)
-  ament_add_pytest_test(payload_check tools/test_payload_check.py TIMEOUT 60)
-  ament_add_pytest_test(stream_recovery tools/test_stream_recovery.py TIMEOUT 120
+  ament_add_pytest_test(initial_pose test/test_initial_pose.py TIMEOUT 60)
+  ament_add_pytest_test(initial_pose_motion test/test_initial_pose_motion.py TIMEOUT 60)
+  ament_add_pytest_test(default_pose test/test_move_to_default_pose.py TIMEOUT 30)
+  ament_add_pytest_test(ruckig_timing test/test_ruckig_timing.py TIMEOUT 60)
+  ament_add_pytest_test(ruckig_binding test/test_ruckig_binding.py TIMEOUT 30)
+  ament_add_pytest_test(quintic test/test_quintic.py TIMEOUT 60)
+  ament_add_pytest_test(controller_limits test/test_controller_limits.py TIMEOUT 30)
+  ament_add_pytest_test(payload_check test/test_payload_check.py TIMEOUT 60)
+  ament_add_pytest_test(stream_recovery test/test_stream_recovery.py TIMEOUT 120
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
-  ament_add_pytest_test(interpolation_gate tools/test_interpolation_gate.py TIMEOUT 60
+  ament_add_pytest_test(interpolation_gate test/test_interpolation_gate.py TIMEOUT 60
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
-  ament_add_pytest_test(ruckig_mock_launch tools/test_ruckig_mock_launch.py TIMEOUT 90
+  ament_add_pytest_test(ruckig_mock_launch test/test_ruckig_mock_launch.py TIMEOUT 90
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
-  ament_add_pytest_test(motion_gate_launch tools/test_motion_gate_launch.py TIMEOUT 180
+  ament_add_pytest_test(motion_gate_launch test/test_motion_gate_launch.py TIMEOUT 180
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
-  ament_add_pytest_test(keyboard tools/test_keyboard.py TIMEOUT 60
+  ament_add_pytest_test(keyboard test/test_keyboard.py TIMEOUT 60
     ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1)
-  ament_add_pytest_test(motion_refactor tools/test_motion_refactor.py TIMEOUT 60
+  ament_add_pytest_test(motion_refactor test/test_motion_refactor.py TIMEOUT 60
     ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=/tmp/dual_crx_matplotlib)
 endif()
 

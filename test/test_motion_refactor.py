@@ -1,7 +1,7 @@
 """Regression checks for motion modes, CLI mapping and bounded plotting.
 
 Run with colcon test, or after sourcing ROS and the built workspace:
-    python3 -m pytest tools/test_motion_refactor.py
+    python3 -m pytest test/test_motion_refactor.py
 """
 
 import csv

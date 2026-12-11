@@ -1,6 +1,6 @@
 """Opt-in full bimanual mock integration; never starts a physical driver.
 
-COLLISION_ROS_MOCK=1 python3 -m pytest -q tools/test_collision_force_launch.py
+COLLISION_ROS_MOCK=1 python3 -m pytest -q test/test_collision_force_launch.py
 """
 from contextlib import contextmanager
 import os

@@ -66,5 +66,5 @@ Ctrl+C is not an emergency stop. Keep the physical stop available during use.
 Offline regression tests (no ROS graph or hardware):
 
 ```bash
-/home/msc-crx/retargeting_crx/.venv/bin/python -m pytest tools/test_move_to_default_pose.py -q
+/home/msc-crx/retargeting_crx/.venv/bin/python -m pytest test/test_move_to_default_pose.py -q
 ```

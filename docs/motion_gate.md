@@ -50,7 +50,7 @@ longer follows commands, so the node stops publishing at once and enters `WAIT`.
 The launch files set `require_robot_status = not mock` and
 `require_limiter = collision_force_limit`. The node's own defaults are `true`
 (fail closed) for direct `ros2 run`, and `require_controller` is always true in the
-launch files. [tools/dual_mock_robot.py](../tools/dual_mock_robot.py)
+launch files. [test/dual_mock_robot.py](../test/dual_mock_robot.py)
 has no controller_manager; it publishes the latched description, so run the
 interpolator next to it with `require_robot_status:=false require_limiter:=false require_controller:=false`.
 
@@ -144,7 +144,7 @@ senders were not checked, so stop them before resetting the controller.
 
 | Test | Covers |
 |---|---|
-| [tools/test_interpolation_gate.py](../tools/test_interpolation_gate.py) | gate classification, tracking monitor, step clamp, limits, node state machine (no launch) |
-| [tools/test_motion_gate_launch.py](../tools/test_motion_gate_launch.py) (`MOTION_GATE_LAUNCH_TEST=1`) | mock with limiter stays `WAIT`; second stack refused; mock `ACTIVE`; controller crash stops launch |
-| [tools/test_stream_recovery.py](../tools/test_stream_recovery.py) (mock part: `STREAM_RECOVERY_LAUNCH_TEST=1`) | recovery conditions, service sequence, failures and timeouts; restart sequence against a mock `controller_manager` |
-| [tools/test_single_arm_launch.py](../tools/test_single_arm_launch.py) (`SINGLE_ARM_ROS_MOCK=1`) | full single-arm chain with a synthetic wrench; `TRIPPED` closes the gate |
+| [test/test_interpolation_gate.py](../test/test_interpolation_gate.py) | gate classification, tracking monitor, step clamp, limits, node state machine (no launch) |
+| [test/test_motion_gate_launch.py](../test/test_motion_gate_launch.py) (`MOTION_GATE_LAUNCH_TEST=1`) | mock with limiter stays `WAIT`; second stack refused; mock `ACTIVE`; controller crash stops launch |
+| [test/test_stream_recovery.py](../test/test_stream_recovery.py) (mock part: `STREAM_RECOVERY_LAUNCH_TEST=1`) | recovery conditions, service sequence, failures and timeouts; restart sequence against a mock `controller_manager` |
+| [test/test_single_arm_launch.py](../test/test_single_arm_launch.py) (`SINGLE_ARM_ROS_MOCK=1`) | full single-arm chain with a synthetic wrench; `TRIPPED` closes the gate |

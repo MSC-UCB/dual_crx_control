@@ -1,6 +1,6 @@
 """Opt-in mock launch checks for the motion gate, duplicate-stack refusal and crash shutdown.
 
-    MOTION_GATE_LAUNCH_TEST=1 python3 -m pytest -q tools/test_motion_gate_launch.py
+    MOTION_GATE_LAUNCH_TEST=1 python3 -m pytest -q test/test_motion_gate_launch.py
 
 Never starts a physical driver. Uses a private ROS domain.
 """

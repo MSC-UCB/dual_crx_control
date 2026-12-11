@@ -15,8 +15,8 @@ MAX_VELOCITY = tuple(math.radians(v) for v in (150, 150, 180, 225, 225, 225))
 CONTROLLER_ACCELERATION_LIMIT_DEG = (937.5, 937.5, 1125.0, 1406.25, 1406.25, 1406.25)  # deg/s²
 CONTROLLER_JERK_LIMIT_DEG = (11718.75, 11718.75, 14062.5, 17578.125, 17578.125, 17578.125)  # deg/s³
 # Planning limits = 1/3 of the controller limits, in rad, rounded down to 1e-4.
-# Kept as literals because tools/ruckig_timing.py parses them with ast.literal_eval;
-# tools/test_controller_limits.py checks them against the controller values.
+# Kept as literals because test/ruckig_timing.py parses them with ast.literal_eval;
+# test/test_controller_limits.py checks them against the controller values.
 CONTROLLER_LIMIT_FRACTION = 1 / 3
 MAX_ACCELERATION = (5.4541, 5.4541, 6.5449, 8.1812, 8.1812, 8.1812)  # rad/s²
 MAX_JERK = (68.1769, 68.1769, 81.8123, 102.2653, 102.2653, 102.2653)  # rad/s³

@@ -100,7 +100,7 @@ Choose one optional control program when starting the launch:
 ```bash
 # Two-panel admittance GUI; the inactive panel is disabled. Click Enable to guide.
 # Admittance requires the collision limiter, so in mock the interpolator stays in
-# WAIT unless a synthetic wrench is published (as tools/test_single_arm_launch.py does).
+# WAIT unless a synthetic wrench is published (as test/test_single_arm_launch.py does).
 ros2 launch dual_crx_control single_arm.launch.py prefix:=right_ mock:=true rviz:=false control:=admittance
 
 # Automatically start a Cartesian sine motion from the measured pose.
@@ -381,7 +381,7 @@ Mock/GUI tests (no physical driver; run from this package directory):
 ```bash
 ADMITTANCE_ROS_MOCK=1 ADMITTANCE_GUI_TEST=1 \
   ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1 \
-  python3 -m pytest -q tools/test_admittance_hand_guiding.py
+  python3 -m pytest -q test/test_admittance_hand_guiding.py
 ```
 
 Omit `ADMITTANCE_GUI_TEST=1` when no display is available. See
@@ -741,7 +741,7 @@ ros2 topic echo /crx5ia/right/joint_states --once
 
 ## Development and advanced tools
 
-The main directories are `launch/` for startup configuration, `config/` for controller and trajectory parameters, `scripts/` for executable entry points, `src/dual_crx_control/` for reusable implementations, and `tools/` for tests and offline utilities.
+The main directories are `launch/` for startup configuration, `config/` for controller and trajectory parameters, `scripts/` for executable entry points, `src/dual_crx_control/` for reusable implementations, `test/` for automated tests, and `tools/` for offline and mock development utilities. Tests are offline or software-mock only and never connect to a robot; launch-level mock tests are opt-in through environment variables.
 
 After building, run package tests from the workspace root:
 

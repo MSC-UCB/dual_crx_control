@@ -2,7 +2,7 @@
 
 This starts only the software mock stack. Run it explicitly with:
 
-    ISSUE2_ROS_MOCK=1 pytest -q tools/test_ruckig_mock_launch.py
+    ISSUE2_ROS_MOCK=1 pytest -q test/test_ruckig_mock_launch.py
 
 The test is opt-in because a full ROS launch takes longer than the offline
 regression and leaves a process group to clean up.

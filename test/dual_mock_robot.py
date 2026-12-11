@@ -2,7 +2,7 @@
 """Ideal position mock: hold the last accepted command when commands stop.
 
 After sourcing ROS and the built workspace, from the repository root:
-    python3 tools/dual_mock_robot.py --ros-args --params-file /path/to/mock.yaml
+    python3 test/dual_mock_robot.py --ros-args --params-file /path/to/mock.yaml
 
 The parameter file must provide robot_description with the combined dual-arm URDF.
 Joint prefixes are left_ and right_. This tool subscribes to each arm's forward

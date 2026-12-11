@@ -1,6 +1,6 @@
 """Opt-in full single-arm mock bringup, motion, admittance and force-stop checks.
 
-SINGLE_ARM_ROS_MOCK=1 python3 -m pytest tools/test_single_arm_launch.py
+SINGLE_ARM_ROS_MOCK=1 python3 -m pytest test/test_single_arm_launch.py
 Never starts a physical driver. Each launch is isolated in a private ROS domain.
 """
 from contextlib import contextmanager

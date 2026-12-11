@@ -95,7 +95,7 @@ public:
     // ruckig 0.9.2 copies an uncomputed step-1 profile into disabled DOFs when
     // the whole trajectory has zero duration (target == current state), so a
     // never-targeted arm can read reused heap memory (inf/NaN). Disabled DOFs
-    // hold their input state. tools/test_ruckig_binding.py covers this.
+    // hold their input state. test/test_ruckig_binding.py covers this.
     for (size_t i = 0; i < 12; ++i) {
       if (!input_.enabled[i]) {
         output_.new_position[i] = input_.current_position[i];

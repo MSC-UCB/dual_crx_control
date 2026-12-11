@@ -1,7 +1,7 @@
 """Automatic Stream Motion recovery: decision logic, service sequence, and an opt-in mock check.
 
-    python3 -m pytest -q tools/test_stream_recovery.py
-    STREAM_RECOVERY_LAUNCH_TEST=1 python3 -m pytest -q tools/test_stream_recovery.py  # + mock launch
+    python3 -m pytest -q test/test_stream_recovery.py
+    STREAM_RECOVERY_LAUNCH_TEST=1 python3 -m pytest -q test/test_stream_recovery.py  # + mock launch
 """
 from contextlib import contextmanager
 import os

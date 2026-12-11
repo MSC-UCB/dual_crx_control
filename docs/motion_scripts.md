@@ -111,7 +111,7 @@ It uses current measured joints as the center, without moving to a home pose.
 
 Edit `config/initial_pose.yaml` for both arms, in ROS / URDF degrees ordered J1–J6.
 This controls `simple_motion.py`, the three Cartesian entrypoints,
-`move_to_default_pose.py`, canonical launch mock state and `tools/dual_mock_robot.py`.
+`move_to_default_pose.py`, canonical launch mock state and `test/dual_mock_robot.py`.
 FANUC pendant J3 differs: `J3_ROS = J3_pendant + J2_pendant`.
 
 `mock:=false` returns the driver description without injecting initial positions;
@@ -196,12 +196,12 @@ python3 tools/search_facing_circle.py --gap 0.2 --output-dir test_results/facing
 ```
 
 It writes a search report and suggested YAML settings without publishing motion.
-`tools/dual_mock_robot.py` is also source-only. The smoke runner starts it with
-Python from the tools directory and supplies a generated robot-description parameter file.
+`test/dual_mock_robot.py` is also source-only. `tools/smoke_motion.py` starts it with
+Python from the test directory and supplies a generated robot-description parameter file.
 
 ## Verification
 
-`colcon test --packages-select dual_crx_control` runs `tools/test_motion_refactor.py`.
+`colcon test --packages-select dual_crx_control` runs `test/test_motion_refactor.py`.
 After building and sourcing a fresh install, run the software-only ROS scenarios with:
 
 ```bash
