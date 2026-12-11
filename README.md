@@ -359,6 +359,52 @@ ros2 topic echo /crx5ia/right/force_torque_sensor_broadcaster/wrench geometry_ms
 `wrench.force` is in N; `wrench.torque` is in N·m. These commands only subscribe
 to feedback and do not send motion commands.
 
+## Read FANUC controller status
+
+With `mock:=false` (including `read_only:=true`), `dual_arm.launch.py` and
+`single_arm.launch.py` also start the FANUC driver's `fanuc_gpio_controller` for
+each physical arm. It is configured by
+[config/robot_status_gpio.yaml](config/robot_status_gpio.yaml) without IO or
+register topics, so it claims no command interfaces and only reports status.
+It is not started in mock mode.
+
+```bash
+# Left arm (replace left with right for the other arm)
+ros2 topic echo /crx5ia/left/fanuc_gpio_controller/robot_status --once
+ros2 topic echo /crx5ia/left/fanuc_gpio_controller/connection_status --once
+ros2 topic echo /crx5ia/left/fanuc_gpio_controller/robot_status_ext --once
+```
+
+| Field | Expected before streaming motion |
+| --- | --- |
+| `tp_enabled` | `false`: teach pendant switch is OFF |
+| `in_error` | `false`: no active alarm |
+| `e_stopped` | `false` |
+| `motion_possible` | `true`: the ROS driver has motion control |
+
+If the driver cannot start with motion control (for example `Cannot Execute TP
+program`), start with `read_only:=true` to read this status without motion
+control. Check the teach pendant: AUTO mode, alarms reset, pendant OFF, and no
+running or paused TP program.
+
+The controller also exposes the FANUC driver's services, such as
+`~/switch_control_state`, `~/set_bool_io` and `~/set_payload_value`. Launching
+it calls none of them; call them only deliberately. See
+[docs/controller_status.md](docs/controller_status.md) for all fields, alarm
+codes, the pre-motion checklist and implementation notes.
+
+### Payload schedule check
+
+The FANUC driver selects a payload schedule on every connect (also with
+`read_only:=true`), overriding the pendant. Physical launches therefore first read
+the schedule from each controller and compare it with
+[config/payload.yaml](config/payload.yaml) (default: Sharpa hand, schedule 2, 1.30 kg).
+On a mismatch the launch exits before the driver starts and lists schedules 1-10.
+`payload_schedule:=N` selects another schedule (still checked);
+`payload_check:=false` skips the check with a warning. To inspect schedules
+with ROS stopped, run `ros2 run dual_crx_control check_payload.py`. See
+[docs/controller_status.md](docs/controller_status.md#payload-schedule-check).
+
 ## Choose a control mode
 
 | Task | Launch | Command source |

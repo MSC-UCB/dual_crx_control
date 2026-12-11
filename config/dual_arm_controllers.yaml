@@ -7,6 +7,14 @@
       type: forward_command_controller/ForwardCommandController
     force_torque_sensor_broadcaster:
       type: force_torque_sensor_broadcaster/ForceTorqueSensorBroadcaster
+    # Physical hardware only: publishes FANUC controller status (see robot_status_gpio.yaml).
+    fanuc_gpio_controller:
+      type: fanuc_controllers/FanucGPIOController
+
+/**/fanuc_gpio_controller:
+  ros__parameters:
+    gpio_config_file_package: dual_crx_control
+    gpio_config_file_path: config/robot_status_gpio.yaml
 
 /**/joint_state_broadcaster:
   ros__parameters:

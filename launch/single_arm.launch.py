@@ -17,6 +17,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 from dual_crx_control.robot.description import arm_description
+from dual_crx_control.robot.payload import launch_payload
 
 
 def launch_setup(context):
@@ -29,6 +30,12 @@ def launch_setup(context):
     prefix = f"/{namespace}"
     mock = LaunchConfiguration("mock").perform(context) == "true"
     read_only = LaunchConfiguration("read_only").perform(context) == "true"
+    buff_target = int(LaunchConfiguration("out_cmd_interp_buff_target").perform(context))
+    # Verify the controller's payload schedule over RMI before any driver process starts.
+    payload_schedules, payload_message = launch_payload(
+        [(side, LaunchConfiguration(f"{side}_robot_ip").perform(context))],
+        mock, LaunchConfiguration("payload_check").perform(context) == "true",
+        LaunchConfiguration("payload_schedule").perform(context))
     collision_force_limit = LaunchConfiguration("collision_force_limit").perform(context) == "true"
     if read_only and control != "none":
         raise ValueError("read_only requires control:=none")
@@ -49,7 +56,8 @@ def launch_setup(context):
         FindPackageShare("dual_crx_control"), "config", "dual_arm_controllers.yaml",
     ])
     description = arm_description(
-        driver_xacro, side, LaunchConfiguration(f"{side}_robot_ip").perform(context), mock, read_only)
+        driver_xacro, side, LaunchConfiguration(f"{side}_robot_ip").perform(context), mock, read_only,
+        buff_target, payload_schedules[side])
     if mock:
         # GenericSystem otherwise exposes NaN sensor states. A stationary mock
         # starts with zero wrench; physical sensor values are never overridden.
@@ -79,6 +87,19 @@ def launch_setup(context):
             name="joint_controller_spawner", output="screen",
             arguments=["joint_state_broadcaster", "force_torque_sensor_broadcaster",
                        *([] if read_only else ["forward_position_controller"]),
+                       "--controller-manager", f"{prefix}/{side}/controller_manager",
+                       "--controller-manager-timeout", "180", "--param-file", controllers],
+        )
+        for side in active_arms
+    ]
+    # FANUC controller status (tp_enabled, in_error, e_stopped, motion_possible, ...).
+    # Physical hardware only: the mock description lacks ConnectionStatus/motion_command_type.
+    # A separate spawner keeps a status-controller failure from affecting the motion stack.
+    status_spawners = [] if mock else [
+        Node(
+            package="controller_manager", executable="spawner", namespace=f"{namespace}/{side}",
+            name="status_controller_spawner", output="screen",
+            arguments=["fanuc_gpio_controller",
                        "--controller-manager", f"{prefix}/{side}/controller_manager",
                        "--controller-manager-timeout", "180", "--param-file", controllers],
         )
@@ -151,9 +172,11 @@ def launch_setup(context):
             parameters=[parameters],
         ))
     return [
+        LogInfo(msg=payload_message),
         driver_state_publisher,
         controller_manager,
         *forward_spawners,
+        *status_spawners,
         *([] if read_only else [interpolation]),
         *limiter_actions,
         joint_state_merger,
@@ -173,6 +196,12 @@ def generate_launch_description():
         DeclareLaunchArgument("move_to_initial", default_value="false", choices=["true", "false"],
                               description="Approach initial_pose.yaml before optional Cartesian motion"),
         DeclareLaunchArgument("mock", default_value="true", choices=["true", "false"]),
+        DeclareLaunchArgument("out_cmd_interp_buff_target", default_value="8",
+                              description="FANUC driver command queue target; adds ~2 ms delay per entry"),
+        DeclareLaunchArgument("payload_schedule", default_value="",
+                              description="Override the payload schedule from config/payload.yaml (1-10)"),
+        DeclareLaunchArgument("payload_check", default_value="true", choices=["true", "false"],
+                              description="Before connecting, verify the schedule's mass/CG over RMI"),
         DeclareLaunchArgument("read_only", default_value="false", choices=["true", "false"],
                               description="Disable motion control, command controller and interpolation"),
         DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),

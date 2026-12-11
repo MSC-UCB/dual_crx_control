@@ -22,6 +22,7 @@ install(PROGRAMS
   scripts/admittance_hand_guiding.py
   scripts/collision_force_limiter.py
   scripts/move_to_default_pose.py
+  scripts/check_payload.py
   scripts/keyboard_control.py
   scripts/preplanned_trajectory/simple_motion.py
   scripts/preplanned_trajectory/joint_sine.py
@@ -83,6 +84,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(ruckig_timing tools/test_ruckig_timing.py TIMEOUT 60)
   ament_add_pytest_test(quintic tools/test_quintic.py TIMEOUT 60)
   ament_add_pytest_test(controller_limits tools/test_controller_limits.py TIMEOUT 30)
+  ament_add_pytest_test(payload_check tools/test_payload_check.py TIMEOUT 60)
   ament_add_pytest_test(ruckig_mock_launch tools/test_ruckig_mock_launch.py TIMEOUT 90
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   ament_add_pytest_test(keyboard tools/test_keyboard.py TIMEOUT 60

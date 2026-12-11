@@ -36,6 +36,11 @@ Input: /crx5ia/joint_targets (JointState; one complete arm or both arms).
 Joint names: left_J1..left_J6 / right_J1..right_J6.
 Wrench output: /crx5ia/{left,right}/force_torque_sensor_broadcaster/wrench
     (WrenchStamped; automatically activated for each arm).
+Controller status (mock:=false only): /crx5ia/{left,right}/fanuc_gpio_controller/robot_status
+    (fanuc_msgs/RobotStatus: tp_enabled, in_error, e_stopped, motion_possible, ...).
+Payload (mock:=false only): before connecting, the launch checks that the controller's
+    payload schedule matches config/payload.yaml and exits on mismatch
+    (payload_schedule:=N to override the number, payload_check:=false to skip).
 This launch starts the control stack. Run a motion script in another terminal, e.g.:
     ros2 run dual_crx_control simple_motion.py --joint 1 --range-deg 1.5 --hold 2 --duration 20 --rate 50
 simple_motion.py records its own CSV and generates left/right plots on completion or Ctrl+C.
@@ -51,6 +56,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 from dual_crx_control.robot.description import arm_description
+from dual_crx_control.robot.payload import launch_payload
 
 
 def launch_setup(context):
@@ -58,6 +64,12 @@ def launch_setup(context):
     prefix = f"/{namespace}"
     mock = LaunchConfiguration("mock").perform(context) == "true"
     read_only = LaunchConfiguration("read_only").perform(context) == "true"
+    buff_target = int(LaunchConfiguration("out_cmd_interp_buff_target").perform(context))
+    # Verify the controller's payload schedule over RMI before any driver process starts.
+    payload_schedules, payload_message = launch_payload(
+        [(side, LaunchConfiguration(f"{side}_robot_ip").perform(context)) for side in ("right", "left")],
+        mock, LaunchConfiguration("payload_check").perform(context) == "true",
+        LaunchConfiguration("payload_schedule").perform(context))
     collision_force_limit = LaunchConfiguration("collision_force_limit").perform(context) == "true"
     xacro_file = PathJoinSubstitution([
         FindPackageShare("dual_crx_control"), "urdf", "dual_crx.urdf.xacro",
@@ -70,9 +82,11 @@ def launch_setup(context):
         FindPackageShare("dual_crx_control"), "config", "dual_arm_controllers.yaml",
     ])
     right_description = arm_description(
-        driver_xacro, "right", LaunchConfiguration("right_robot_ip").perform(context), mock, read_only)
+        driver_xacro, "right", LaunchConfiguration("right_robot_ip").perform(context), mock, read_only,
+        buff_target, payload_schedules["right"])
     left_description = arm_description(
-        driver_xacro, "left", LaunchConfiguration("left_robot_ip").perform(context), mock, read_only)
+        driver_xacro, "left", LaunchConfiguration("left_robot_ip").perform(context), mock, read_only,
+        buff_target, payload_schedules["left"])
 
     # Driver descriptions own controller interfaces; the combined model owns global TF.
     right_state_publisher = Node(
@@ -107,6 +121,19 @@ def launch_setup(context):
             name="joint_controller_spawner", output="screen",
             arguments=["joint_state_broadcaster", "force_torque_sensor_broadcaster",
                        *([] if read_only else ["forward_position_controller"]),
+                       "--controller-manager", f"{prefix}/{side}/controller_manager",
+                       "--controller-manager-timeout", "180", "--param-file", controllers],
+        )
+        for side in ("right", "left")
+    ]
+    # FANUC controller status (tp_enabled, in_error, e_stopped, motion_possible, ...).
+    # Physical hardware only: the mock description lacks ConnectionStatus/motion_command_type.
+    # A separate spawner keeps a status-controller failure from affecting the motion stack.
+    status_spawners = [] if mock else [
+        Node(
+            package="controller_manager", executable="spawner", namespace=f"{namespace}/{side}",
+            name="status_controller_spawner", output="screen",
+            arguments=["fanuc_gpio_controller",
                        "--controller-manager", f"{prefix}/{side}/controller_manager",
                        "--controller-manager-timeout", "180", "--param-file", controllers],
         )
@@ -162,11 +189,13 @@ def launch_setup(context):
         condition=IfCondition(LaunchConfiguration("rviz")),
     )
     return [
+        LogInfo(msg=payload_message),
         right_state_publisher,
         left_state_publisher,
         robot1,
         robot2,
         *forward_spawners,
+        *status_spawners,
         *([] if read_only else [interpolation]),
         *limiter_actions,
         joint_state_merger,
@@ -179,6 +208,12 @@ def generate_launch_description():
     # Resolve mock/IP arguments before expanding driver Xacro descriptions.
     return LaunchDescription([
         DeclareLaunchArgument("mock", default_value="true", choices=["true", "false"]),
+        DeclareLaunchArgument("out_cmd_interp_buff_target", default_value="8",
+                              description="FANUC driver command queue target; adds ~2 ms delay per entry"),
+        DeclareLaunchArgument("payload_schedule", default_value="",
+                              description="Override the payload schedule from config/payload.yaml (1-10)"),
+        DeclareLaunchArgument("payload_check", default_value="true", choices=["true", "false"],
+                              description="Before connecting, verify the schedule's mass/CG over RMI"),
         DeclareLaunchArgument("read_only", default_value="false", choices=["true", "false"],
                               description="Disable motion control, command controller and interpolation"),
         DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),

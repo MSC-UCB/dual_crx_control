@@ -1,0 +1,11 @@
+# GPIO configuration for fanuc_gpio_controller, used only to publish controller status.
+#
+# No IO or register topics are configured, so the controller claims no command
+# interfaces. It reads only the driver's Status/* and ConnectionStatus/* state
+# interfaces and publishes ~/robot_status (tp_enabled, in_error, e_stopped,
+# motion_possible, ...), ~/connection_status and ~/robot_status_ext.
+#
+# Note: the controller still exposes the FANUC driver's services
+# (~/switch_control_state, ~/set_bool_io, ~/set_payload_*, ...). Starting it
+# does not call any of them.
+gpio_topic_config: {}
