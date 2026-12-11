@@ -3,10 +3,11 @@
 
 From the repository root, after building and sourcing ROS and the workspace:
     python3 tools/search_facing_circle.py --help
-    python3 tools/search_facing_circle.py --gap 0.2 --output-dir test_results/facing_circle
+    python3 tools/search_facing_circle.py --gap 0.2
 
 Uses the installed dual_crx_control URDF and left_/right_ joint prefixes.
-Writes search_report.json and facing_circle_mock.yaml. Gap is in metres.
+Writes search_report.json and facing_circle_mock.yaml to runs/<time>_search_facing_circle/
+(or --output-dir). Gap is in metres.
 This development tool is not installed as a ros2 run executable. It sends no
 motion commands; its kinematic checks do not include tool/link collisions.
 """
@@ -67,7 +68,8 @@ def evaluate(models, solvers, home, midpoint, gap, fine=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gap', type=float, default=.2)
-    parser.add_argument('--output-dir', type=Path, default=Path('test_results/facing_circle'))
+    parser.add_argument('--output-dir', type=Path, default=None,
+                        help='Default: runs/<time>_search_facing_circle/ in the package')
     args = parser.parse_args()
     share = Path(get_package_share_directory('dual_crx_control'))
     xml = xacro.process_file(str(share / 'urdf/dual_crx.urdf.xacro')).toxml()
@@ -95,7 +97,11 @@ def main():
               'validation_dt_s': .02, 'validated_duration_s': 40.,
               'assumptions': 'local TCP +X points out of tool; local +Z world-up',
               'collision_checked': False, 'scope': 'mock only; sampled conditioning, not a global optimum'}
+    if args.output_dir is None:
+        from dual_crx_control.runs import new_run_dir
+        args.output_dir = new_run_dir('search_facing_circle')
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    print(f'Output: {args.output_dir}', flush=True)
     (args.output_dir / 'search_report.json').write_text(json.dumps(report, indent=2) + '\n')
     params = {'radius': .1, 'plane': 'xz', 'direction': 'cw', 'period': 4., 'cycles': 10,
               'max_velocity': 2., 'rate': 50., 'face_each_other': True,

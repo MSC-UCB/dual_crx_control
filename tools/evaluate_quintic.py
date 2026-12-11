@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline comparison of waypoint, stream, and period-paced quintic references.
 
-Source the built workspace, then run with --output-dir PATH. No ROS nodes,
+Source the built workspace, then run. Output goes to runs/<time>_evaluate_quintic/
+unless --output-dir is given. No ROS nodes,
 robot connections, or GUI are created. Results are synthetic, not hardware tests.
 """
 import argparse
@@ -103,9 +104,14 @@ def run(mode, case):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--output-dir', type=Path, default=None,
+                        help='Default: runs/<time>_evaluate_quintic/ in the package')
     args = parser.parse_args()
+    if args.output_dir is None:
+        from dual_crx_control.runs import new_run_dir
+        args.output_dir = new_run_dir('evaluate_quintic')
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    print(f'Output: {args.output_dir}', flush=True)
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt

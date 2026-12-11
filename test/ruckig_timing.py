@@ -259,7 +259,8 @@ def write_results(output, metadata, results):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=Path('test_results/issue2'))
+    parser.add_argument('--output', type=Path, default=None,
+                        help='Default: runs/<time>_ruckig_timing/ in the package')
     parser.add_argument('--profile', choices=('head', 'worktree'), default='worktree')
     parser.add_argument('--matrix', action='store_true')
     parser.add_argument('--traces', action='store_true', help='also save each matrix trace')
@@ -269,6 +270,9 @@ def main():
     args = parser.parse_args()
     case = Case(**{k: getattr(args, k) for k in asdict(Case())})
     bounds = limits(args.profile)
+    if args.output is None:
+        from dual_crx_control.runs import new_run_dir
+        args.output = new_run_dir('ruckig_timing')
     output = args.output / args.profile
     output.mkdir(parents=True, exist_ok=True)
     metadata = provenance(args.profile, bounds)

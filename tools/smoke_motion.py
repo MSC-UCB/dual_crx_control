@@ -2,7 +2,7 @@
 
 Source ROS and a freshly built workspace, then run:
     ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 tools/smoke_motion.py
-Outputs and subprocess logs are kept in a temporary directory. Never uses a hardware driver.
+Outputs and subprocess logs go to runs/<time>_smoke_motion/. Never uses a hardware driver.
 """
 
 import csv
@@ -12,13 +12,14 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 import numpy as np
 import xacro
 import yaml
+
+from dual_crx_control.runs import new_run_dir
 
 
 def stop(process):
@@ -32,7 +33,7 @@ def stop(process):
 
 
 def main():
-    root = Path(tempfile.mkdtemp(prefix='dual-crx-motion-smoke-'))
+    root = new_run_dir('smoke_motion')
     print(f'Artifacts: {root}', flush=True)
     env = dict(os.environ, ROS_DOMAIN_ID=os.environ.get('ROS_DOMAIN_ID', '177'),
                ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST', ROS_STATIC_PEERS='',

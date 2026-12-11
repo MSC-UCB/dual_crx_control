@@ -36,7 +36,7 @@ class JointSine(Node):
         self.failed = False
         self.return_offset = 0.
         self.client = JointTargetClient(self, arms=args.arms)
-        self.recording = JointRecording(args.output_dir, target_source='target', arms=args.arms)
+        self.recording = JointRecording(args.output_dir, target_source='target', arms=args.arms, label='joint_sine')
         self.events = LatencyRecording() if args.latency_csv else None
         for side in args.arms:
             self.create_subscription(JointState, arm_topic(side, 'joint_states'),
@@ -167,7 +167,8 @@ def parse_args(argv=None):
                         help='Finite hold [s]; single arm defaults to 100/rate, both arms to 0.2')
     parser.add_argument('--state-timeout', type=float, default=1., help='Maximum feedback age [s]')
     parser.add_argument('--ready-timeout', type=float, default=10., help='Initial discovery timeout [s]')
-    parser.add_argument('--output-dir', default='motion_recordings')
+    parser.add_argument('--output-dir', default=None,
+                        help='Parent directory for the run folder (default: runs/ in the package)')
     parser.add_argument('--latency-csv', help='Optional bounded monotonic event trace CSV (legacy event sources preserved)')
     parser.add_argument('--plot-file', help='Optional selected-joint response plot, in addition to six-joint plots')
     parser.add_argument('--show-plot', action='store_true')

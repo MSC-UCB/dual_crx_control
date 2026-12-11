@@ -85,8 +85,8 @@ OPENBLAS_NUM_THREADS=1 python3 -m pytest -q \
   src/dual_crx_control/test/test_quintic.py \
   src/dual_crx_control/test/test_ruckig_timing.py
 
-OPENBLAS_NUM_THREADS=1 python3 src/dual_crx_control/tools/evaluate_quintic.py \
-  --output-dir interpolation_evaluation/quintic
+OPENBLAS_NUM_THREADS=1 python3 src/dual_crx_control/tools/evaluate_quintic.py
+# -> src/dual_crx_control/runs/<time>_evaluate_quintic/
 ```
 
 The evaluation creates `report.md`, `metrics.json`, 15 full CSV traces and five

@@ -5,13 +5,13 @@ Source ROS and the workspace in each terminal first.
 Terminal 1 (mock):
     ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=false input_rate_hz:=100.0
 Terminal 2:
-    ros2 run dual_crx_control simple_motion.py --joint 1 --range-deg 1 --hold 2 --duration 10 --rate 100 --output-dir motion_recordings
+    ros2 run dual_crx_control simple_motion.py --joint 1 --range-deg 1 --hold 2 --duration 10 --rate 100
 
 Both arms use left_J1..J6 and right_J1..J6; no configurable prefix.
 Motion starts when ready, approaches INITIAL_JOINTS_DEG, then alternates A/B.
 Match --rate to launch input_rate_hz. --range-deg is the signed A-to-B angle;
 --hold is seconds at each position. Ctrl+C stops targets; interpolation holds.
-Each run saves joints.csv and left/right six-joint PNGs in a timestamped folder.
+Each run saves joints.csv and left/right six-joint PNGs in runs/<time>_simple_motion/.
 """
 
 import argparse
@@ -45,7 +45,7 @@ class SimpleMotion(Node):
         self.started_at = None
         self.done = False
         self.target_client = JointTargetClient(self)
-        self.recording = JointRecording(args.output_dir, target_source='target')
+        self.recording = JointRecording(args.output_dir, target_source='target', label='simple_motion')
         for side in SIDES:
             self.create_subscription(JointState, arm_topic(side, 'joint_states'),
                                      partial(self.receive_state, side), qos_profile_sensor_data)
@@ -138,8 +138,8 @@ def parse_args(argv=None):
                         help='Seconds for the smooth move to INITIAL_JOINTS_DEG before stepping (default: 3)')
     parser.add_argument('--rate', type=float, default=100.,
                         help='Target rate in Hz; match launch input_rate_hz (default: 100)')
-    parser.add_argument('--output-dir', default='motion_recordings',
-                        help='Parent directory for timestamped joint CSV and left/right plots')
+    parser.add_argument('--output-dir', default=None,
+                        help='Parent directory for the run folder (default: runs/ in the package)')
     args = parser.parse_args(argv)
     for name in ('range_deg', 'hold', 'duration', 'rate', 'startup_duration'):
         if not math.isfinite(getattr(args, name)):

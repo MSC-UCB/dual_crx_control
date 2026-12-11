@@ -24,6 +24,7 @@ install(PROGRAMS
   scripts/nodes/stream_recovery.py
   scripts/setup/move_to_default_pose.py
   scripts/setup/check_payload.py
+  scripts/setup/check_hardware.py
   scripts/teleop/keyboard_control.py
   scripts/preplanned_trajectory/simple_motion.py
   scripts/preplanned_trajectory/joint_sine.py
@@ -87,6 +88,8 @@ if(BUILD_TESTING)
   ament_add_pytest_test(quintic test/test_quintic.py TIMEOUT 60)
   ament_add_pytest_test(controller_limits test/test_controller_limits.py TIMEOUT 30)
   ament_add_pytest_test(payload_check test/test_payload_check.py TIMEOUT 60)
+  ament_add_pytest_test(hardware_check test/test_hardware_check.py TIMEOUT 60)
+  ament_add_pytest_test(runs test/test_runs.py TIMEOUT 30)
   ament_add_pytest_test(stream_recovery test/test_stream_recovery.py TIMEOUT 120
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   ament_add_pytest_test(interpolation_gate test/test_interpolation_gate.py TIMEOUT 60

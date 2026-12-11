@@ -35,3 +35,6 @@ test_results/
 cartesian_motion_results/
 motion_recordings/
 wrench_recordings/
+
+# Run artifacts: recordings, plots, reports, logs (runs/<YYYYmmdd_HHMMSS>_<label>/)
+runs/

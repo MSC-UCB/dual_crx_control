@@ -18,7 +18,7 @@ dual-arm finite motion returns smoothly over max(ramp-time, 1) seconds,
 then holds 0.2 s. Override with --return-mode/--return-duration/--final-hold.
 Press ENTER to start, or pass --yes. Ctrl+C stops publishing without returning.
 Interpolation holds its last target. No automatic move to the home pose.
---output-dir defaults to motion_recordings; each run saves joints.csv and
+Each run saves to runs/<time>_joint_sine/ (or under --output-dir): joints.csv and
 one six-joint PNG per selected arm. --latency-csv preserves optional event traces.
 Use --help for all options, including --plot-file and --show-plot.
 """

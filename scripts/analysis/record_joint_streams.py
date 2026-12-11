@@ -23,9 +23,9 @@ class JointStreamRecorder(Node):
 
     def __init__(self, **kwargs):
         super().__init__('joint_stream_recorder', **kwargs)
-        output_dir = self.declare_parameter(
-            'output_dir', '/home/msc-crx/ws_fanuc/joint_recordings').value
-        self.recording = JointRecording(output_dir, target_source='target')
+        # '' = runs/ in the package (see dual_crx_control.runs).
+        output_dir = self.declare_parameter('output_dir', '').value
+        self.recording = JointRecording(output_dir, target_source='target', label='record_joint_streams')
         for topic, source in ((JOINT_TARGETS_TOPIC, 'target'),
                               (INTERPOLATED_COMMANDS_TOPIC, 'interpolated')):
             self.create_subscription(JointState, topic, partial(self.receive, source, SIDES), 1000)

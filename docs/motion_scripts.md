@@ -14,6 +14,7 @@ scripts/
   setup/                  # preparation and checks before running motion
     move_to_default_pose.py
     check_payload.py
+    check_hardware.py       # read-only status check, see hardware_checklist.md
     calibrate_arm_bases.py
   preplanned_trajectory/
     simple_motion.py
@@ -148,7 +149,7 @@ disable the facing-pose preparation of a facing circle.
 | `center_midpoint` | `--center-midpoint X Y Z` | World coordinates, metres |
 | `move_to_initial` | `--move-to-initial` / `--no-move-to-initial` | Initial approach |
 | `save_plot` | `--save-plot` / `--no-save-plot` | All recording and plots |
-| `output_dir` | `--output-dir` | Recording parent directory |
+| `output_dir` | `--output-dir` | Parent of the run folder (default `runs/`) |
 
 Other parameter names replace underscores with hyphens, such as `--max-velocity`
 and `--initial-move-time`. Existing `--ros-args -p` overrides and parameter files
@@ -162,8 +163,8 @@ gap 0.02 m, center `[0.55, -0.38, 0.35]`, and max joint velocity 3 rad/s.
 
 ## Recording
 
-The default parent directory is `motion_recordings`, relative to the working directory.
-Each run creates a timestamped directory containing:
+Each run creates `runs/<YYYYmmdd_HHMMSS>_<script>/` in the package (git-ignored;
+see [dual_crx_control/runs.py](../src/dual_crx_control/runs.py)), containing:
 
 - `joints.csv`: `time_s,arm,source,J1_rad,...,J6_rad`, with sources `target`,
   `interpolated`, and `feedback`. Times are local monotonic publication/receipt times
@@ -192,7 +193,7 @@ repository root, after sourcing ROS and the built workspace:
 
 ```bash
 python3 tools/search_facing_circle.py --help
-python3 tools/search_facing_circle.py --gap 0.2 --output-dir test_results/facing_circle
+python3 tools/search_facing_circle.py --gap 0.2   # -> runs/<time>_search_facing_circle/
 ```
 
 It writes a search report and suggested YAML settings without publishing motion.

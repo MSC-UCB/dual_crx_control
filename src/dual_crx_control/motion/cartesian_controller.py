@@ -68,7 +68,7 @@ class DualCartesianController(Node):
         self.initial_settled_since = None
         self.axis = ('x', 'y', 'z').index(p['axis'])
         self.save_plot = self.declare_parameter('save_plot', True).value
-        self.output_dir = self.declare_parameter('output_dir', 'motion_recordings').value
+        self.output_dir = self.declare_parameter('output_dir', '').value  # '' = runs/ in the package
         self.recording = MotionRecording(self.axis, arms=self.active_arms)
         description = self.declare_parameter('robot_description', '').value
         self.models = {}
@@ -103,7 +103,8 @@ class DualCartesianController(Node):
         self.get_logger().info('Waiting for robot description, selected joint states, and command subscribers...')
         self.get_logger().info(f"Joint target rate: {p['rate']} Hz; output owned by interpolation node")
         self.create_subscription(JointState, INTERPOLATED_COMMANDS_TOPIC, self.record_command, 10)
-        self.joint_recording = JointRecording(self.output_dir, target_source='target', arms=self.active_arms) if self.save_plot else None
+        self.joint_recording = JointRecording(self.output_dir, target_source='target', arms=self.active_arms,
+                                              label=self.get_name()) if self.save_plot else None
         if self.joint_recording is not None:
             self.create_timer(1., self.joint_recording.flush, clock=Clock(clock_type=ClockType.STEADY_TIME))
 

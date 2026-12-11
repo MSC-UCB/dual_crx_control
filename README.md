@@ -55,7 +55,7 @@ source install/setup.bash
 
 ## Dual-arm bringup
 
-[`dual_arm.launch.py`](launch/dual_arm.launch.py) is the main entry point for controlling both CRX arms. It starts both robot drivers, joint-state and force/torque broadcasters, position controllers, the shared 500 Hz joint interpolator, the collision force limiter, and RViz. By default, it uses **mock hardware** and **quintic interpolation**. Starting this launch does not send motion targets; run a motion program separately to publish targets to `/crx5ia/joint_targets`. For physical robots, set `mock:=false` and configure `left_robot_ip` and `right_robot_ip`.
+[`dual_arm.launch.py`](launch/dual_arm.launch.py) is the main entry point for controlling both CRX arms. It starts both robot drivers, joint-state and force/torque broadcasters, position controllers, the shared 500 Hz joint interpolator, the collision force limiter, and RViz. By default, it uses **mock hardware** and **Ruckig waypoint interpolation**. Starting this launch does not send motion targets; run a motion program separately to publish targets to `/crx5ia/joint_targets`. For physical robots, set `mock:=false` and configure `left_robot_ip` and `right_robot_ip`.
 
 In mock mode, pass `collision_force_limit:=false`: the mock wrench cannot arm the
 collision limiter, so the [motion gate](#motion-gate) would stay in `WAIT`.
@@ -675,7 +675,7 @@ depends mostly on the jerk limit. Use `ros2 topic list`, `ros2 topic info <topic
 
 ## Recording and analysis
 
-By default, trajectory scripts save results under `motion_recordings/<timestamp>/` relative to the current directory. On normal completion or `Ctrl+C`, inspect:
+Every run that saves something (recordings, plots, reports, smoke-test logs) creates its own folder `runs/<YYYYmmdd_HHMMSS>_<script>/` in this package, for example `runs/20261211_150312_joint_sine/`; names sort by start time. `runs/` is git-ignored. `--output-dir` (or the `output_dir` parameter) chooses another parent directory, and the environment variable `DUAL_CRX_RUNS_DIR` moves the default root. Trajectory runs contain, on normal completion or `Ctrl+C`:
 
 - `joints.csv`: targets, interpolated commands, and feedback for each selected arm, with joint angles in radians.
 - `left_joints.png` and `right_joints.png`: six-joint plots for the selected arms.
@@ -684,8 +684,7 @@ By default, trajectory scripts save results under `motion_recordings/<timestamp>
 For keyboard control or another command source, start the standalone recorder and press `Ctrl+C` when finished to save its plots:
 
 ```bash
-ros2 run dual_crx_control record_joint_streams.py --ros-args \
-  -p output_dir:="$PWD/joint_recordings"
+ros2 run dual_crx_control record_joint_streams.py   # -> runs/<time>_record_joint_streams/
 ```
 
 The canonical `dual_arm.launch.py` does not start a recorder automatically. All recorders label sources as `target`, `interpolated`, and `feedback`.
@@ -694,12 +693,16 @@ To estimate the delay between interpolated commands and feedback, replace the CS
 
 ```bash
 ros2 run dual_crx_control analyze_latency.py \
-  'motion_recordings/<timestamp>/joints.csv' --output latency_report.json
+  runs/<time>_joint_sine/joints.csv   # report: runs/<time>_analyze_latency/latency.json
 ```
 
 CSV timestamps represent local publication or receipt times. The estimated delay includes feedback transport; it is not the robot's execution timestamp or a packet round-trip measurement. TCP traces are forward-kinematics estimates from joint feedback, not external tracking measurements.
 
 ## Physical robots
+
+To check that both arms work before an experiment, follow the step-by-step
+[real-robot checklist](docs/hardware_checklist.md): read-only status first
+(`check_hardware.py`), then small recorded motions.
 
 First prepare the FANUC driver configuration, network connections, and controller-side motion access. Then set `mock:=false` and specify the actual robot IP addresses:
 
@@ -727,7 +730,7 @@ There is also a `dual_arm_readonly.launch.py` using the driver's `motion_control
 | Keyboard control will not enable | Use `method:=quintic`, check for fresh feedback, and press the arm-selection key and `e` separately in an interactive terminal |
 | RViz cannot open | Check the graphical display environment, or run mock mode with `rviz:=false` |
 | Missing or unloadable `_ruckig` | Check that the native extension built successfully and that the active ROS/Python environment matches the build |
-| Recording directory is not writable | Set `--output-dir`, `record_output_dir`, or the recorder's `output_dir` to a writable location |
+| Recording directory is not writable | Set `DUAL_CRX_RUNS_DIR`, `--output-dir`, or the recorder's `output_dir` to a writable location |
 | Missing wrench data | `dual_arm.launch.py` automatically activates `force_torque_sensor_broadcaster` for each arm; check `/crx5ia/{left,right}/force_torque_sensor_broadcaster/wrench` and controller status. Real force data requires `mock:=false`; no `wrench` launch option is needed |
 
 Useful checks:
