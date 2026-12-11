@@ -78,6 +78,17 @@ public:
     if (result != ruckig::Result::Working && result != ruckig::Result::Finished) {
       throw std::runtime_error("Ruckig update failed: " + std::to_string(static_cast<int>(result)));
     }
+    // ruckig 0.9.2 copies an uncomputed step-1 profile into disabled DOFs when
+    // the whole trajectory has zero duration (target == current state), so a
+    // never-targeted arm can read reused heap memory (inf/NaN). Disabled DOFs
+    // hold their input state. tools/test_ruckig_binding.py covers this.
+    for (size_t i = 0; i < 12; ++i) {
+      if (!input_.enabled[i]) {
+        output_.new_position[i] = input_.current_position[i];
+        output_.new_velocity[i] = input_.current_velocity[i];
+        output_.new_acceleration[i] = input_.current_acceleration[i];
+      }
+    }
     for (size_t i = 0; i < 12; ++i) {
       if (!std::isfinite(output_.new_position[i]) || !std::isfinite(output_.new_velocity[i]) ||
           !std::isfinite(output_.new_acceleration[i])) {
