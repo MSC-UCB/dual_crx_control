@@ -7,7 +7,7 @@ from types import ModuleType, SimpleNamespace as NS
 import numpy as np
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/move_to_default_pose.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/setup/move_to_default_pose.py'
 if not SCRIPT.exists():
     SCRIPT = Path(__file__).with_name('move_to_default_pose.py')
 sys.path.insert(0, str(SCRIPT.parent.parent / 'src'))

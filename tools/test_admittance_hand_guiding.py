@@ -19,7 +19,7 @@ from std_msgs.msg import String
 
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('admittance_gui', ROOT/'scripts/admittance_hand_guiding.py')
+spec = importlib.util.spec_from_file_location('admittance_gui', ROOT/'scripts/teleop/admittance_hand_guiding.py')
 ad = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ad)
 

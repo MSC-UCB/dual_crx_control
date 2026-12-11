@@ -1,6 +1,7 @@
 # Move once to the Sharpa default pose
 
-`scripts/move_to_default_pose.py` is a source-only entry point. It reuses the
+`scripts/setup/move_to_default_pose.py` is installed as
+`ros2 run dual_crx_control move_to_default_pose.py` and can also run from source. It reuses the
 installed `dual_crx_control` Python package. Build/source the updated package once
 to install the shared pose loader and `config/initial_pose.yaml`. Subsequent source
 config edits take effect on the next invocation with a symlink install.
@@ -28,14 +29,14 @@ Source ROS and the workspace in your terminal:
 source /opt/ros/jazzy/setup.bash
 source /home/msc-crx/ws_fanuc/install/setup.bash
 cd /home/msc-crx/ws_fanuc/src/dual_crx_control
-python3 scripts/move_to_default_pose.py
+python3 scripts/setup/move_to_default_pose.py
 ```
 
 Without `--execute`, it only prints targets and does not initialize ROS. To move
 with already-running robot drivers and interpolation:
 
 ```bash
-python3 scripts/move_to_default_pose.py --execute --rate 100
+python3 scripts/setup/move_to_default_pose.py --execute --rate 100
 ```
 
 Stop teleoperation and other motion publishers first. The script refuses to

@@ -22,7 +22,7 @@ from dual_crx_control.collision_force_limiter import CollisionForceLimiter, Forc
 from dual_crx_control.teleop.keyboard import KeyboardControl
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('single_admittance', ROOT / 'scripts/admittance_hand_guiding.py')
+spec = importlib.util.spec_from_file_location('single_admittance', ROOT / 'scripts/teleop/admittance_hand_guiding.py')
 ad = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ad)
 

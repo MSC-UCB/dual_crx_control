@@ -4,24 +4,33 @@ Source entry points are grouped by purpose:
 
 ```text
 scripts/
+  nodes/                  # started by dual_arm / single_arm launch
+    interpolation_node
+    collision_force_limiter.py
+    stream_recovery.py
+  teleop/                 # interactive, human-in-the-loop control
+    admittance_hand_guiding.py
+    keyboard_control.py
+  setup/                  # preparation and checks before running motion
+    move_to_default_pose.py
+    check_payload.py
+    calibrate_arm_bases.py
   preplanned_trajectory/
     simple_motion.py
     joint_sine.py
     cartesian_sine.py
     cartesian_circle.py
     facing_circle.py
-  util/
-    interpolation_node
   analysis/
     record_joint_streams.py
     analyze_latency.py
-  calibrate_arm_bases.py
 ```
 
-CMake installs the nine ROS entry points into `lib/dual_crx_control` using their
-existing basenames. These source directories do not change `ros2 run` commands or
-launch executable names. Calibration remains a source-only script. Preplanned
-trajectories define motion patterns; Cartesian IK is still evaluated at runtime.
+CMake installs all entry points except `calibrate_arm_bases.py` into
+`lib/dual_crx_control` using their basenames. These source directories do not
+change `ros2 run` commands or launch executable names. Calibration remains a
+source-only script. Preplanned trajectories define motion patterns; Cartesian IK
+is still evaluated at runtime.
 
 Reusable implementation lives under `src/dual_crx_control/`:
 

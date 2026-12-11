@@ -19,18 +19,18 @@ target_link_libraries(_ruckig PRIVATE ruckig::ruckig)
 install(TARGETS _ruckig LIBRARY DESTINATION "${PYTHON_INSTALL_DIR}/${PROJECT_NAME}")
 
 install(PROGRAMS
-  scripts/admittance_hand_guiding.py
-  scripts/collision_force_limiter.py
-  scripts/stream_recovery.py
-  scripts/move_to_default_pose.py
-  scripts/check_payload.py
-  scripts/keyboard_control.py
+  scripts/teleop/admittance_hand_guiding.py
+  scripts/nodes/collision_force_limiter.py
+  scripts/nodes/stream_recovery.py
+  scripts/setup/move_to_default_pose.py
+  scripts/setup/check_payload.py
+  scripts/teleop/keyboard_control.py
   scripts/preplanned_trajectory/simple_motion.py
   scripts/preplanned_trajectory/joint_sine.py
   scripts/preplanned_trajectory/cartesian_sine.py
   scripts/preplanned_trajectory/cartesian_circle.py
   scripts/preplanned_trajectory/facing_circle.py
-  scripts/util/interpolation_node
+  scripts/nodes/interpolation_node
   scripts/analysis/record_joint_streams.py
   scripts/analysis/analyze_latency.py
   DESTINATION lib/${PROJECT_NAME}

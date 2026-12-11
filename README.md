@@ -354,7 +354,7 @@ validated IK targets go to **`/crx5ia/joint_targets` (`JointState`)** and the ex
 interpolator. No Cartesian pose topics or new controller are required.
 
 All starting values are at the top of
-[admittance_hand_guiding.py](scripts/admittance_hand_guiding.py):
+[admittance_hand_guiding.py](scripts/teleop/admittance_hand_guiding.py):
 
 - M = `[20,20,20,1,1,1]`, D = `[100,100,100,10,10,10]`, K = 0.
   Axis order is x/y/z/rx/ry/rz; M uses kg and kg·m², D uses N·s/m and Nm·s/rad.
@@ -477,10 +477,10 @@ the workspace environment. The script is run directly from the source tree:
 ```bash
 cd <workspace>
 # Preview the target joint angles without sending motion commands.
-python3 src/dual_crx_control/scripts/move_to_default_pose.py
+python3 src/dual_crx_control/scripts/setup/move_to_default_pose.py
 
 # Move both arms to the default position at a 100 Hz target publishing rate.
-python3 src/dual_crx_control/scripts/move_to_default_pose.py --execute --rate 100
+python3 src/dual_crx_control/scripts/setup/move_to_default_pose.py --execute --rate 100
 ```
 
 With `--execute`, motion starts when feedback and the interpolator are ready.
@@ -750,4 +750,4 @@ ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 tools/smoke_mo
 python3 tools/search_facing_circle.py --help
 ```
 
-[scripts/calibrate_arm_bases.py](scripts/calibrate_arm_bases.py) estimates the right base placement relative to the left from paired TCP measurements. Replace its example measurement points before use. It prints the transform and fit errors without modifying the model.
+[scripts/setup/calibrate_arm_bases.py](scripts/setup/calibrate_arm_bases.py) estimates the right base placement relative to the left from paired TCP measurements. Replace its example measurement points before use. It prints the transform and fit errors without modifying the model.
