@@ -79,11 +79,10 @@ about 0.1° after the last command at 1.4°/s.
 
 **Default (`auto_recover:=false`)**: restart the launch.
 
-**Override.** Enabling the pendant lowers the general override to
-`$SCR.$TPENBLEOVRD` (10 % on both controllers). It does not need to be set back
-by hand for ROS: starting Stream Motion (a launch, or the restart below) sets it
-to 100 %. Do not change the override while ROS is controlling the arm: the
-controller raises MOTN-606 and ends the stream (verified 2026-12-11).
+**Override.** Enabling the pendant lowers the general override to 10 %, but
+starting Stream Motion (a launch, or the restart below) sets it back to 100 %, so
+no manual step is needed. Changing it during streaming raises `MOTN-606`. See
+[controller_status.md](controller_status.md#general-override).
 
 **`auto_recover:=true`** (physical, non-read-only launches only) starts
 [robot/stream_recovery.py](../src/dual_crx_control/robot/stream_recovery.py). For each arm it

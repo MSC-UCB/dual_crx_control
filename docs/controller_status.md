@@ -62,6 +62,27 @@ aborted. Before streaming motion, expect on both arms:
 
 With `read_only:=true`, `motion_possible` stays `false` by design.
 
+## General override
+
+`robot_status_ext.gen_override` is the pendant's general override (%). Measured on
+both controllers on 2026-12-11:
+
+- **Starting Stream Motion sets it to 100 %.** This happens when a motion launch
+  connects (50 % before, 100 % after) and when the hardware component is
+  deactivated and activated again, as `auto_recover:=true` does (see
+  [motion_gate.md](motion_gate.md)). It does not need to be restored by hand for ROS.
+- **Enabling the teach pendant lowers it** to `$SCR.$TPENBLEOVRD`, which is 10 % on
+  both controllers. Related variables, read only: `$SCR.$RECOV_OVRD` = 0,
+  `$SCR.$FENCEOVRD` = 10, `$SCR.$COLDOVRD` = 10. Pendant programs and jogging run at
+  this override until it is raised again or Stream Motion restarts.
+- **Changing it while Stream Motion runs** (pendant keys or `~/set_gen_override`)
+  raises `MOTN-606` and ends the stream: `motion_possible` becomes false and the
+  interpolator gate drops to `WAIT`. Do not change the override while ROS controls
+  the arm.
+
+Whether the override scales Stream Motion itself could not be measured, because it
+cannot be changed during streaming and every stream start resets it to 100 %.
+
 ## Payload schedule check
 
 The FANUC driver selects a payload schedule on **every connect**, including
@@ -130,6 +151,7 @@ state. Common alarm codes:
 | `SRVO-002` | Teach pendant E-stop pressed |
 | `RMIT-016` | First RMI connection; power-cycle the robot controller and restart the driver |
 | `MOTN-615` | Brake control must be disabled for Stream Motion (see the FANUC driver troubleshooting guide) |
+| `MOTN-606` | Seen when the general override was changed during Stream Motion; the stream ends (see [General override](#general-override)) |
 
 Stop the read-only launch before starting the motion launch. Run only one launch
 connected to the same robots at a time.
@@ -140,7 +162,8 @@ The controller also exposes the FANUC driver services under the same namespace,
 including `~/switch_control_state`, `~/set_bool_io`, `~/set_num_reg`,
 `~/set_payload_value`, `~/set_gen_override` and `~/read_error`. Launching the
 controller calls none of them. They act on the physical robot controller; call
-them only deliberately. For example, after alarms are reset the driver can try
+them only deliberately. `~/set_gen_override` during Stream Motion raises
+`MOTN-606` and ends the stream. For example, after alarms are reset the driver can try
 to regain motion control with:
 
 ```bash
