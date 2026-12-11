@@ -53,7 +53,10 @@ def main():
         ('continuous', 'joint_sine.py', [*joint, '--continuous'], True),
         ('sine', 'cartesian_sine.py', [*cart, '--amplitude-m', '.002', '--period', '2', '--ramp-time', '.3'], False),
         ('circle', 'cartesian_circle.py', [*cart, '--radius-m', '.002', '--period', '2'], False),
-        ('facing', 'facing_circle.py', [*cart, '--period', '3'], False),
+        # The facing approach is long; at 0.8 rad/s the default quintic interpolator lags the
+        # streamed targets by ~6 deg (jerk-limited rest-to-rest segments), beyond the 0.1 rad
+        # approach tracking check. 0.3 rad/s keeps the lag near 2.5 deg.
+        ('facing', 'facing_circle.py', [*cart, '--period', '3', '--initial-max-velocity', '.3'], False),
     ]
     reports = []
     for label, executable, args, interrupt in cases:
