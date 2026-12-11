@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from dual_crx_control.interpolation.ruckig import (
-    RuckigInterpolation, MAX_VELOCITY, MAX_ACCELERATION)
+    RuckigInterpolation, MAX_VELOCITY, MAX_ACCELERATION, MAX_JERK, planning_limits)
 from ruckig_timing import Case, DT, limits, schedule, simulate, summarize
 
 
@@ -164,3 +164,122 @@ def test_comparison_methods_finish_and_hold(method):
     for metrics in result['metrics'].values():
         assert metrics['final_error_rad'] < 1e-10
         assert metrics['mean_inter_target_hold_s'] < .005
+
+
+def _arrival(planner, q, retarget_every=None, horizon=2.):
+    """Seconds until the left arm rests at q after targeting it at t=0 (optionally re-sent)."""
+    zero = {'left': np.zeros(6)}
+    planner.target({'left': q}, zero, zero)
+    t = 0.
+    while t < horizon:
+        t += DT
+        if retarget_every and abs(t / retarget_every - round(t / retarget_every)) < 1e-9:
+            planner.target({'left': q}, zero, zero)
+        position = planner.step()['left']
+        if planner.finished() and np.allclose(position, q, atol=1e-12):
+            return t
+    raise AssertionError('did not arrive')
+
+
+@pytest.mark.parametrize('mode', ['waypoint', 'stream'])
+def test_minimum_duration_keeps_small_moves_from_arriving_early(mode):
+    q = np.zeros(6); q[0] = 1e-6  # Ruckig alone would arrive in a few ms
+    kwargs = dict(mode=mode, input_period=.02) if mode == 'stream' else dict(mode=mode)
+    assert _arrival(RuckigInterpolation(DT, **kwargs), q) < .012
+    arrival = _arrival(RuckigInterpolation(DT, minimum_duration=.02, **kwargs), q)
+    assert .02 - 1e-9 <= arrival <= .02 + 2 * DT
+
+
+def test_minimum_duration_does_not_slow_moves_the_limits_already_make_longer():
+    q = np.zeros(6); q[0] = .2
+    assert _arrival(RuckigInterpolation(DT, minimum_duration=.02), q) == pytest.approx(
+        _arrival(RuckigInterpolation(DT), q), abs=1e-9)
+
+
+def test_resending_the_same_target_does_not_restart_the_minimum_duration():
+    q = np.zeros(6); q[0] = 1e-6
+    once = _arrival(RuckigInterpolation(DT, minimum_duration=.05), q)
+    resent = _arrival(RuckigInterpolation(DT, minimum_duration=.05), q, retarget_every=.01)
+    assert resent == pytest.approx(once, abs=1e-9)
+
+
+def test_stop_and_stream_timeout_ignore_the_minimum_duration():
+    zero = {'left': np.zeros(6)}
+    q = np.zeros(6); q[0] = 1e-3
+    planner = RuckigInterpolation(DT, minimum_duration=1.)
+    planner.target({'left': q}, zero, zero)
+    for _ in range(10):
+        planner.step()
+    planner.stop()
+    steps = 0
+    while not planner.finished():
+        planner.step(); steps += 1
+        assert steps * DT < .2, 'stop must not wait for the minimum duration'
+
+    stream = RuckigInterpolation(DT, mode='stream', input_period=.01, target_timeout=.02,
+                                 minimum_duration=1.)
+    t = 0.
+    for k in range(3):
+        q = np.zeros(6); q[0] = 1e-3 * k
+        stream.target({'left': q}, zero, zero, timestamp=t)
+        for _ in range(5):
+            t += DT; stream.step(timestamp=t)
+    start = t
+    while not stream.finished():
+        t += DT; stream.step(timestamp=t)
+        assert t - start < .3, 'the timeout hold must not wait for the minimum duration'
+
+
+def test_limits_argument_raises_the_acceleration_bound():
+    limits = planning_limits(.8)
+    planner = RuckigInterpolation(DT, limits=limits)
+    zero = {'left': np.zeros(6)}
+    q = np.zeros(6); q[0] = .5
+    planner.target({'left': q}, zero, zero)
+    peak = 0.
+    while True:
+        planner.step()
+        peak = max(peak, abs(planner.acceleration['left'][0]))
+        if planner.finished():
+            break
+    assert MAX_ACCELERATION[0] < peak <= limits[1][0] + 1e-9
+
+
+def test_split_limits_bound_acceleration_and_jerk_separately():
+    limits = planning_limits(1 / 3, .8)
+    planner = RuckigInterpolation(DT, limits=limits)
+    zero = {'left': np.zeros(6)}
+    q = np.zeros(6); q[0] = .5
+    planner.target({'left': q}, zero, zero)
+    peak_a = peak_j = 0.
+    previous = 0.
+    while True:
+        planner.step()
+        a = planner.acceleration['left'][0]
+        peak_a = max(peak_a, abs(a)); peak_j = max(peak_j, abs(a - previous) / DT)
+        previous = a
+        if planner.finished():
+            break
+    # Acceleration stays at the 1/3 bound; jerk uses more than the 1/3 bound allows.
+    assert peak_a <= MAX_ACCELERATION[0] + 1e-9
+    assert peak_a > .99 * MAX_ACCELERATION[0]
+    assert MAX_JERK[0] < peak_j <= limits[2][0] * (1 + 1e-6)
+
+
+@pytest.mark.parametrize('mode', ['waypoint', 'stream'])
+def test_resting_output_equals_the_target_exactly(mode):
+    # Arbitrary start/target bits: planning relative to the start pose and rounding
+    # the displacement to 1e-12 leaves the raw output off by ~1e-13..1e-12 rad.
+    rng = np.random.default_rng(1)
+    start = rng.uniform(-3, 3, 6)
+    zero = {'left': start}
+    q = start + rng.uniform(-.02, .02, 6)
+    kwargs = dict(mode=mode, input_period=.01, minimum_duration=.01) if mode == 'stream' else dict(mode=mode)
+    planner = RuckigInterpolation(DT, **kwargs)
+    planner.target({'left': q}, zero, {'left': np.zeros(6)}, timestamp=0.)
+    t = 0.
+    while not planner.finished():
+        t += DT
+        out = planner.step(timestamp=t)['left']
+    out = planner.step(timestamp=t + DT)['left']
+    assert np.array_equal(out, q)

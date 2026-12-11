@@ -6,29 +6,33 @@ Before use (in each terminal):
     source install/setup.bash
 
 Usage: ros2 launch dual_crx_control dual_arm.launch.py argument:=value
-    # Mock hardware, no RViz, quintic interpolation:
-    ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=false method:=quintic
-    # Real hardware, quintic interpolation, targets actually sent at 100 Hz:
-    ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false method:=quintic input_rate_hz:=100.0
+    # Mock hardware, no RViz, default Ruckig waypoint interpolation:
+    ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=false
+    # Real hardware, targets actually sent at 100 Hz:
+    ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false input_rate_hz:=100.0
     # List all arguments:
     ros2 launch dual_crx_control dual_arm.launch.py --show-args
 
 Main arguments and defaults:
-    mock:=true; rviz:=true; method:=quintic (choices: linear / cubic / ruckig / quintic).
+    mock:=true; rviz:=true; method:=ruckig (choices: linear / cubic / ruckig / quintic).
     Mock initial positions come from config/initial_pose.yaml. mock:=false uses
     measured hardware state; this launch does not command an initial-pose move.
     read_only:=true sets motion_control=0 and starts only state/wrench broadcasters,
     without the forward position controller or interpolation node.
     input_rate_hz:=100.0: expected target frequency; valid range: 0 < Hz <= 500.
     linear/cubic use 1/input_rate_hz as the transition time; match the actual input rate.
-    ruckig_target_mode:=stream (default) tracks a continuous target stream;
-    waypoint plans rest-to-rest moves to each target.
-    In stream mode input_rate_hz supplies the reference period and the target timeout
-    returns to hold after a dropout. Target velocity is the step over whole input
-    periods (arrival jitter ignored), so input_rate_hz must match the publisher.
-    Stream mode may add up to one reference period of phase lag while preserving
-    the configured velocity, acceleration and jerk limits.
-    In waypoint mode Ruckig uses limits, not input_rate_hz, to set arrival time.
+    ruckig_target_mode:=waypoint (default) plans each target to rest; it tolerates
+    noisy or stepwise targets and does not pass the last target when they stop.
+    stream passes through targets with a velocity estimated over whole input periods
+    (arrival jitter ignored), so input_rate_hz must match the publisher; it lags less
+    on clean streams but amplifies target noise and overshoots when the stream stops.
+    Its target timeout returns to hold after a dropout.
+    In both Ruckig modes a new target arrives no earlier than 1/input_rate_hz after it
+    is planned, or as soon as the limits allow when that is later.
+    limit_fraction:=0.3333: acceleration and jerk limits for ruckig and quintic as a
+    fraction of the controller J519 table (most conservative bin); at most 0.8.
+    acceleration_limit_fraction:=/jerk_limit_fraction:= override it for one
+    derivative (0 = use limit_fraction); latency depends mostly on the jerk limit.
     method:=quintic spreads a zero-terminal-velocity/acceleration transition over
     one nominal input period, extending it when derivative limits require more time.
     It preserves planned q/v/a on retarget; Ruckig mode/timeout arguments do not apply.
@@ -159,6 +163,10 @@ def launch_setup(context):
             "input_rate_hz": ParameterValue(LaunchConfiguration("input_rate_hz"), value_type=float),
             "method": LaunchConfiguration("method"),
             "ruckig_target_mode": LaunchConfiguration("ruckig_target_mode"),
+            "limit_fraction": ParameterValue(LaunchConfiguration("limit_fraction"), value_type=float),
+            "acceleration_limit_fraction": ParameterValue(
+                LaunchConfiguration("acceleration_limit_fraction"), value_type=float),
+            "jerk_limit_fraction": ParameterValue(LaunchConfiguration("jerk_limit_fraction"), value_type=float),
             "ruckig_target_timeout": ParameterValue(
                 LaunchConfiguration("ruckig_target_timeout"), value_type=float),
             # Motion gate (interpolation/gate.py): physical arms also need FANUC robot_status.
@@ -263,10 +271,16 @@ def generate_launch_description():
         DeclareLaunchArgument("right_robot_ip", default_value="192.168.1.100"),
         DeclareLaunchArgument("left_robot_ip", default_value="192.168.2.100"),
         DeclareLaunchArgument("input_rate_hz", default_value="100.0"),
-        DeclareLaunchArgument("method", default_value="quintic", choices=["linear", "cubic", "ruckig", "quintic"]),
-        DeclareLaunchArgument("ruckig_target_mode", default_value="stream",
+        DeclareLaunchArgument("method", default_value="ruckig", choices=["linear", "cubic", "ruckig", "quintic"]),
+        DeclareLaunchArgument("ruckig_target_mode", default_value="waypoint",
                               choices=["waypoint", "stream"],
-                              description="Ruckig target semantics: stream (continuous targets) or waypoint (rest-to-rest)"),
+                              description="Ruckig target semantics: waypoint (to rest at each target) or stream (pass through with estimated velocity)"),
+        DeclareLaunchArgument("limit_fraction", default_value="0.3333333333333333",
+                              description="Acceleration/jerk limits as a fraction of the controller J519 table (0 < f <= 0.8)"),
+        DeclareLaunchArgument("acceleration_limit_fraction", default_value="0.0",
+                              description="Override limit_fraction for acceleration only (0 = use limit_fraction)"),
+        DeclareLaunchArgument("jerk_limit_fraction", default_value="0.0",
+                              description="Override limit_fraction for jerk only (0 = use limit_fraction)"),
         DeclareLaunchArgument("ruckig_target_timeout", default_value="0.2",
                               description="Seconds without a stream target before hold"),
         OpaqueFunction(function=launch_setup),

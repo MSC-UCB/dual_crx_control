@@ -538,7 +538,7 @@ This configuration uses a 0.2 m TCP gap, unlike the 0.02 m default of `facing_ci
 
 ### Keyboard TCP control
 
-In terminal 1, launch with quintic interpolation (also the launch default):
+In terminal 1, launch with quintic interpolation (the launch default is Ruckig, so pass `method:=quintic`):
 
 ```bash
 ros2 launch dual_crx_control dual_arm.launch.py \
@@ -655,12 +655,22 @@ external publisher / motion script
 
 The interpolator publishes at 500 Hz. For linear/cubic modes, `input_rate_hz`
 sets the expected input rate and interpolation horizon; it does not throttle the
-target publisher. For Ruckig, it sets the reference period only when
-`ruckig_target_mode:=stream`; waypoint mode keeps its limit-selected arrival
-time. In stream mode the target velocity is the step divided by a whole
-number of input periods, so set `input_rate_hz` to the publisher's rate. For
-quintic, it sets the nominal minimum transition time; derivative limits
-can extend that time. Use `ros2 topic list`, `ros2 topic info <topic>`, and
+target publisher. The launch default is `method:=ruckig` with
+`ruckig_target_mode:=waypoint`. In both Ruckig modes a new target arrives no
+earlier than `1/input_rate_hz` after it is planned (later when the limits require
+it), so each target means "reach this one input period from now". Waypoint mode
+plans each target to rest; it tolerates noisy or stepwise targets and does not
+pass the last target when the stream stops. Stream mode passes through targets
+with a velocity equal to the step divided by a whole number of input periods, so
+set `input_rate_hz` to the publisher's rate; it lags less on clean streams but
+amplifies target noise and overshoots when the stream stops. For quintic,
+`input_rate_hz` sets the nominal minimum transition time; derivative limits
+can extend that time. `limit_fraction` (default 1/3, at most 0.8) scales the
+Ruckig and quintic acceleration/jerk limits relative to the controller's J519
+Stream Motion table (full payload, most conservative bin);
+`acceleration_limit_fraction` and `jerk_limit_fraction` override it for one
+derivative (0, the default, means use `limit_fraction`). Tracking latency
+depends mostly on the jerk limit. Use `ros2 topic list`, `ros2 topic info <topic>`, and
 `ros2 topic echo <topic> --once` to inspect a running system.
 
 ## Recording and analysis

@@ -80,10 +80,21 @@ class InterpolationNode(Node):
         require_limiter = self.declare_parameter('require_limiter', True, read_only).value
         require_controller = self.declare_parameter('require_controller', True, read_only).value
         tolerance = self.declare_parameter('tracking_tolerance_deg', DEFAULT_TOLERANCE_DEG, read_only).value
+        from dual_crx_control.interpolation.ruckig import CONTROLLER_LIMIT_FRACTION, planning_limits
+        limit_fraction = float(self.declare_parameter(
+            'limit_fraction', CONTROLLER_LIMIT_FRACTION, read_only).value)
+        # 0 = use limit_fraction for that derivative.
+        self.acceleration_fraction = float(self.declare_parameter(
+            'acceleration_limit_fraction', 0., read_only).value) or limit_fraction
+        self.jerk_fraction = float(self.declare_parameter(
+            'jerk_limit_fraction', 0., read_only).value) or limit_fraction
+        self.limits = planning_limits(self.acceleration_fraction, self.jerk_fraction)
+        fractions = (f'acceleration {self.acceleration_fraction:.3g}, jerk {self.jerk_fraction:.3g} '
+                     'of controller J519 limits')
         lag = self.declare_parameter('tracking_lag_sec', DEFAULT_TOLERANCE_LAG_SEC, read_only).value
 
-        from dual_crx_control.interpolation.ruckig import MAX_ACCELERATION, MAX_JERK, MAX_VELOCITY
-        self.max_step = np.asarray(MAX_VELOCITY) / OUTPUT_RATE_HZ * STEP_FACTOR
+        max_velocity, max_acceleration, max_jerk = self.limits
+        self.max_step = np.asarray(max_velocity) / OUTPUT_RATE_HZ * STEP_FACTOR
         self.gate = MotionGate(self.active_arms, require_status=require_status, require_limiter=require_limiter,
                                require_controller=require_controller)
         self.monitor = TrackingMonitor(tolerance_rad=math.radians(tolerance), lag_sec=lag)
@@ -93,13 +104,15 @@ class InterpolationNode(Node):
         self.reset_motion()
         log = self.get_logger()
         if self.method == 'ruckig':
-            log.info(f'Ruckig at {OUTPUT_RATE_HZ:g} Hz; max velocity={MAX_VELOCITY} rad/s; '
-                     f'max acceleration={MAX_ACCELERATION} rad/s²; '
-                     f'max jerk={MAX_JERK} rad/s³ (1/3 of controller J519 limits)')
+            log.info(f'Ruckig {self.ruckig_target_mode} at {OUTPUT_RATE_HZ:g} Hz; each target arrives '
+                     f'no earlier than {1/self.input_rate:g} s after it is planned; '
+                     f'max velocity={max_velocity} rad/s; max acceleration={max_acceleration} rad/s²; '
+                     f'max jerk={max_jerk} rad/s³ ({fractions})')
         elif self.method == 'quintic':
             log.info(f'Quintic at {OUTPUT_RATE_HZ:g} Hz; nominal horizon={1/self.input_rate:g} s; '
                      'zero terminal velocity/acceleration; horizon extends to satisfy '
-                     'the same planning limits as Ruckig')
+                     f'max acceleration={max_acceleration} rad/s², max jerk={max_jerk} rad/s³ '
+                     f'({fractions})')
         log.info(f'Motion gate: robot_status={"required" if require_status else "not required"}, '
                  f'collision limiter={"required" if require_limiter else "not required"}, '
                  f'forward_position_controller={"required" if require_controller else "not required"}; '
@@ -132,17 +145,18 @@ class InterpolationNode(Node):
 
     # ----- planner state -------------------------------------------------
     def make_planner(self):
-        from dual_crx_control.interpolation.ruckig import MAX_ACCELERATION, MAX_JERK, MAX_VELOCITY
+        max_velocity, max_acceleration, max_jerk = self.limits
         if self.method == 'ruckig':
             from dual_crx_control.interpolation.ruckig import RuckigInterpolation
             return RuckigInterpolation(
                 1 / OUTPUT_RATE_HZ, mode=self.ruckig_target_mode, input_period=1 / self.input_rate,
-                target_timeout=self.ruckig_target_timeout if self.ruckig_target_mode == 'stream' else None)
+                target_timeout=self.ruckig_target_timeout if self.ruckig_target_mode == 'stream' else None,
+                minimum_duration=1 / self.input_rate, limits=self.limits)
         if self.method == 'quintic':
             from dual_crx_control.interpolation.quintic import QuinticInterpolation
             return QuinticInterpolation(
-                1 / OUTPUT_RATE_HZ, input_period=1 / self.input_rate, max_velocity=MAX_VELOCITY,
-                max_acceleration=MAX_ACCELERATION, max_jerk=MAX_JERK)
+                1 / OUTPUT_RATE_HZ, input_period=1 / self.input_rate, max_velocity=max_velocity,
+                max_acceleration=max_acceleration, max_jerk=max_jerk)
         return None
 
     def reset_motion(self):

@@ -73,6 +73,20 @@ public:
     }
   }
 
+  // Earliest arrival for the next plan, counted from the cycle that replans; <= 0
+  // clears it. It is part of Ruckig's input, so changing it triggers a replan,
+  // while re-sending an identical target keeps the running plan.
+  void set_minimum_duration(double seconds) {
+    if (!std::isfinite(seconds)) {
+      throw std::invalid_argument("Ruckig minimum duration must be finite");
+    }
+    if (seconds > 0.) {
+      input_.minimum_duration = seconds;
+    } else {
+      input_.minimum_duration.reset();
+    }
+  }
+
   std::tuple<Joints, Joints, Joints> step() {
     const auto result = otg_.update(input_, output_);
     if (result != ruckig::Result::Working && result != ruckig::Result::Finished) {
@@ -114,5 +128,6 @@ PYBIND11_MODULE(_ruckig, module) {
   pybind11::class_<Generator>(module, "Generator")
       .def(pybind11::init<double, const Arm &, const Arm &, const Arm &>())
       .def("target", &Generator::target)
-      .def("step", &Generator::step);
+      .def("step", &Generator::step)
+      .def("set_minimum_duration", &Generator::set_minimum_duration);
 }
