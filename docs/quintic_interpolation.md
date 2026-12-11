@@ -7,7 +7,7 @@ Select this third alternative to Ruckig `waypoint` and `stream` with
 source /opt/ros/jazzy/setup.bash
 source /home/msc-crx/ws_fanuc/install/setup.bash
 ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=false method:=quintic input_rate_hz:=10.0
+  mock:=true rviz:=false collision_force_limit:=false method:=quintic input_rate_hz:=10.0
 ```
 
 The expected input period is `T = 1/input_rate_hz`; output remains 500 Hz.

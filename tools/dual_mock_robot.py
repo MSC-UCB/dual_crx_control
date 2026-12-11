@@ -6,7 +6,10 @@ After sourcing ROS and the built workspace, from the repository root:
 
 The parameter file must provide robot_description with the combined dual-arm URDF.
 Joint prefixes are left_ and right_. This tool subscribes to each arm's forward
-position controller commands and publishes joint states; it has no hardware driver.
+position controller commands and publishes joint states plus the latched
+robot_description (the interpolator reads joint limits from it); it has no
+hardware driver or robot_status, so run the interpolator with
+require_robot_status:=false require_limiter:=false.
 Run tools/smoke_motion.py to generate the description and exercise the full mock flow.
 """
 
@@ -17,12 +20,13 @@ import rclpy
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Float64MultiArray, String
 
 from dual_crx_control.robot.kinematics import CRXKinematics
 from dual_crx_control.robot.joint_config import (
-    INITIAL_JOINTS_DEG, JOINT_STATES_TOPIC, arm_topic)
+    INITIAL_JOINTS_DEG, JOINT_STATES_TOPIC, ROBOT_DESCRIPTION_TOPIC, arm_topic)
 
 
 INITIAL = {side: np.radians(angles) for side, angles in INITIAL_JOINTS_DEG.items()}
@@ -47,6 +51,9 @@ class DualMockRobot(Node):
                                      arm_topic(side, 'forward_position_controller/commands'),
                                      partial(self.command, side), 1)
         self.combined = self.create_publisher(JointState, JOINT_STATES_TOPIC, 1)
+        self.description_pub = self.create_publisher(
+            String, ROBOT_DESCRIPTION_TOPIC, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.description_pub.publish(String(data=description))
         self.create_timer(1. / rate, self.publish_states, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info('Ideal software mock ready; missing commands hold last position.')
 

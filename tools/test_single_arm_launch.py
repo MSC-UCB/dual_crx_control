@@ -28,8 +28,8 @@ from tf2_msgs.msg import TFMessage
 
 from dual_crx_control.motion.cartesian_controller import DualCartesianController
 from dual_crx_control.robot.joint_config import (
-    INTERPOLATED_COMMANDS_TOPIC, JOINT_NAMES, JOINT_STATES_TOPIC, JOINT_TARGETS_TOPIC,
-    ROBOT_DESCRIPTION_TOPIC)
+    INTERPOLATED_COMMANDS_TOPIC, INTERPOLATION_STATE_TOPIC, JOINT_NAMES, JOINT_STATES_TOPIC,
+    JOINT_TARGETS_TOPIC, ROBOT_DESCRIPTION_TOPIC)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('single_launch_admittance', ROOT / 'scripts/admittance_hand_guiding.py')
@@ -121,6 +121,9 @@ def test_single_mock_full_chain(tmp_path, side, read_only):
             probe.create_subscription(JointState, INTERPOLATED_COMMANDS_TOPIC, commands.append, 100)
             probe.create_subscription(String, ad.LIMITER_TOPIC, lambda msg: states.append(msg.data),
                                       QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            gate = []
+            probe.create_subscription(String, INTERPOLATION_STATE_TOPIC, lambda msg: gate.append(msg.data),
+                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
             forces = [0.]
             wrench_pub = probe.create_publisher(WrenchStamped, '/single_arm_test/wrench', 1)
             def send_force():
@@ -157,6 +160,8 @@ def test_single_mock_full_chain(tmp_path, side, read_only):
             assert probe.count_publishers(JOINT_TARGETS_TOPIC) == 0
         else:
             wait(executor, lambda: states and states[-1] == 'ARMED')
+            # The interpolator opens its gate on its next tick after ARMED.
+            wait(executor, lambda: gate and gate[-1] == 'ACTIVE')
             target_pub = probe.create_publisher(JointState, JOINT_TARGETS_TOPIC, 1)
             wait(executor, lambda: target_pub.get_subscription_count() > 0)
             goal = np.array(feedback[-1].position)
@@ -202,6 +207,7 @@ def test_single_mock_full_chain(tmp_path, side, read_only):
                 guiding.destroy_node()
             forces[0] = 21.
             wait(executor, lambda: 'TRIPPED' in states)
+            wait(executor, lambda: gate[-1].startswith(('STOPPING', 'WAIT')) and 'TRIPPED' in gate[-1])
             wait(executor, lambda: 'Selected hardware component confirmed inactive' in log.read_text())
             hardware = query(hardware_client, ListHardwareComponents)
             assert any(component.name == 'crx5ia' and component.state.id == 2 for component in hardware.component)
@@ -227,6 +233,9 @@ def test_launch_routes_optional_control_parameters(tmp_path, control):
         client = probe.create_client(GetParameters, f'/crx5ia/{name}/get_parameters')
         commands = []
         probe.create_subscription(JointState, INTERPOLATED_COMMANDS_TOPIC, commands.append, 100)
+        # A zero wrench arms the collision limiter, which the interpolator gate requires.
+        wrench_pub = probe.create_publisher(WrenchStamped, '/single_arm_test/wrench', 1)
+        probe.create_timer(.01, lambda: wrench_pub.publish(WrenchStamped()))
         wait(executor, client.service_is_ready)
         future = client.call_async(GetParameters.Request(names=['active_arms']))
         wait(executor, future.done)

@@ -18,6 +18,7 @@ from launch_ros.substitutions import FindPackageShare
 
 from dual_crx_control.robot.description import arm_description
 from dual_crx_control.robot.payload import launch_payload
+from dual_crx_control.robot.stack_check import refuse_running_stack
 
 
 def launch_setup(context):
@@ -31,6 +32,8 @@ def launch_setup(context):
     mock = LaunchConfiguration("mock").perform(context) == "true"
     read_only = LaunchConfiguration("read_only").perform(context) == "true"
     buff_target = int(LaunchConfiguration("out_cmd_interp_buff_target").perform(context))
+    # Refuse a second stack on this domain (mock or physical) before touching any controller.
+    refuse_running_stack((side,), interpolation=not read_only)
     # Verify the controller's payload schedule over RMI before any driver process starts.
     payload_schedules, payload_message = launch_payload(
         [(side, LaunchConfiguration(f"{side}_robot_ip").perform(context))],
@@ -114,8 +117,18 @@ def launch_setup(context):
             "ruckig_target_mode": LaunchConfiguration("ruckig_target_mode"),
             "ruckig_target_timeout": ParameterValue(
                 LaunchConfiguration("ruckig_target_timeout"), value_type=float),
+            # Motion gate (interpolation/gate.py): physical arms also need FANUC robot_status.
+            "require_robot_status": not mock,
+            "require_limiter": collision_force_limit,
         }],
     )
+    # A dead driver or interpolator must not leave a half-working stack: shut down everything.
+    process_watch = [
+        RegisterEventHandler(OnProcessExit(target_action=action, on_exit=[EmitEvent(event=Shutdown(
+            reason=f"{label} exited; stopping control launch"))]))
+        for action, label in ((controller_manager, f"{side} ros2_control_node"), (interpolation, "interpolation_node"))
+        if not (read_only and action is interpolation)
+    ]
     limiter_actions = []
     if collision_force_limit and not read_only:
         limiter = Node(
@@ -173,6 +186,7 @@ def launch_setup(context):
         ))
     return [
         LogInfo(msg=payload_message),
+        *process_watch,
         driver_state_publisher,
         controller_manager,
         *forward_spawners,

@@ -43,7 +43,7 @@ Joint prefixes are fixed: `left_J1` through `left_J6`, and `right_J1` through `r
 The launch argument `input_rate_hz` describes the sender's actual rate; match it to `--rate`.
 
 ```bash
-ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=false input_rate_hz:=50.0
+ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=false collision_force_limit:=false input_rate_hz:=50.0
 ```
 
 In another terminal, choose one motion:

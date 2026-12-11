@@ -174,7 +174,7 @@ class DualCartesianController(Node):
             if side not in self.received or now - self.received[side] > self.settings['state_timeout']:
                 return f'{side}: stale or missing feedback'
             if self.arm_publishers[side].get_subscription_count() == 0:
-                return f'{side}: missing command subscriber'
+                return f'{side}: interpolator missing or not ACTIVE'
         return None
 
     def cycle(self):

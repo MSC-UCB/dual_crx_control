@@ -85,7 +85,11 @@ if(BUILD_TESTING)
   ament_add_pytest_test(quintic tools/test_quintic.py TIMEOUT 60)
   ament_add_pytest_test(controller_limits tools/test_controller_limits.py TIMEOUT 30)
   ament_add_pytest_test(payload_check tools/test_payload_check.py TIMEOUT 60)
+  ament_add_pytest_test(interpolation_gate tools/test_interpolation_gate.py TIMEOUT 60
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
   ament_add_pytest_test(ruckig_mock_launch tools/test_ruckig_mock_launch.py TIMEOUT 90
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  ament_add_pytest_test(motion_gate_launch tools/test_motion_gate_launch.py TIMEOUT 180
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   ament_add_pytest_test(keyboard tools/test_keyboard.py TIMEOUT 60
     ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1)

@@ -192,7 +192,7 @@ class KeyboardControl(Node):
         if not self.quintic_ready or now - self.method_checked > 2.5:
             return f'waiting for {INTERPOLATION_NODE} with method=quintic'
         if not self.target_clients[self.side].available():
-            return 'missing interpolation subscriber'
+            return 'interpolator missing or not ACTIVE'
         if now - self.received.get(self.side, -float('inf')) > self.settings['state_timeout']:
             return 'stale/missing feedback'
         if self.jog is not None and np.max(np.abs(self.jog.q - self.positions[self.side])) > self.settings['tracking_tolerance']:

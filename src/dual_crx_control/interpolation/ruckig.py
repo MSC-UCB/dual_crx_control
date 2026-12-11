@@ -39,6 +39,7 @@ class RuckigInterpolation:
         self.target_timeout = target_timeout
         self.stream_state = {}
         self.last_step_time = None
+        self.positions = {}
         self.velocity = {}
         self.acceleration = {}
 
@@ -74,6 +75,20 @@ class RuckigInterpolation:
                 target_velocity, target_acceleration)
             self.active.add(side)
 
+    def stop(self):
+        """Target the current reference position with zero velocity/acceleration."""
+        zeros = np.zeros(6)
+        for side in self.active:
+            if side in self.positions:
+                self.generator.target(SIDES.index(side), self.positions[side], zeros, zeros, zeros, zeros)
+            if side in self.stream_state:
+                self.stream_state[side]['holding'] = True
+
+    def finished(self):
+        return all(side in self.velocity
+                   and not np.any(np.abs(self.velocity[side]) > 1e-9)
+                   and not np.any(np.abs(self.acceleration[side]) > 1e-9) for side in self.active)
+
     def step(self, timestamp=None):
         timestamp = time.monotonic() if timestamp is None else float(timestamp)
         if not math.isfinite(timestamp):
@@ -94,6 +109,7 @@ class RuckigInterpolation:
         q = np.asarray(positions).reshape(2, 6)
         v = np.asarray(velocities).reshape(2, 6)
         a = np.asarray(accelerations).reshape(2, 6)
+        self.positions = {s: q[i].copy() for i, s in enumerate(SIDES) if s in self.active}
         self.velocity = {s: v[i].copy() for i, s in enumerate(SIDES) if s in self.active}
         self.acceleration = {s: a[i].copy() for i, s in enumerate(SIDES) if s in self.active}
         return {s: q[i].copy() for i, s in enumerate(SIDES) if s in self.active}

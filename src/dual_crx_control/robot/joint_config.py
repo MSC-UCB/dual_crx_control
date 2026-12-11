@@ -13,6 +13,8 @@ TOPIC_NAMESPACE = '/crx5ia'
 JOINT_TARGETS_TOPIC = f'{TOPIC_NAMESPACE}/joint_targets'
 JOINT_STATES_TOPIC = f'{TOPIC_NAMESPACE}/joint_states'
 INTERPOLATED_COMMANDS_TOPIC = f'{TOPIC_NAMESPACE}/interpolated_joint_commands'
+INTERPOLATION_STATE_TOPIC = f'{TOPIC_NAMESPACE}/interpolation/state'
+LIMITER_STATE_TOPIC = f'{TOPIC_NAMESPACE}/collision_force_limiter/state'
 ROBOT_DESCRIPTION_TOPIC = f'{TOPIC_NAMESPACE}/robot_description'
 INTERPOLATION_NODE = f'{TOPIC_NAMESPACE}/joint_interpolation'
 

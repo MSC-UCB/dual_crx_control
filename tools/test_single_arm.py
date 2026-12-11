@@ -119,22 +119,29 @@ def assert_no_inactive_endpoints(node, side):
 @pytest.mark.parametrize('side', SIDES)
 @pytest.mark.parametrize('method', ['linear', 'cubic', 'ruckig', 'quintic'])
 def test_interpolation_isolated_endpoints_and_atomic_rejection(nodes, side, method):
-    node = nodes(InterpolationNode, active_arms=[side], method=method, input_rate_hz=100.)
+    node = nodes(InterpolationNode, active_arms=[side], method=method, input_rate_hz=100.,
+                 require_robot_status=False, require_limiter=False)
     assert_no_inactive_endpoints(node, side)
     assert set(node.arm_publishers) == {side}
     q = np.arange(6) * .01
     target = q + .001
     message = JointState(name=JOINT_NAMES[side], position=target.tolist())
+    feedback = JointState(name=JOINT_NAMES[side], position=q.tolist(), velocity=[0.] * 6)
+    # Before the gate opens, targets are rejected, not cached for later.
     node.target(message)
-    assert set(node.pending) == {side}
-    # Mixed commands must not replace even a valid, not-yet-initialized target.
-    pending = node.pending
+    node.tick()
+    assert node.state == 'WAIT' and not node.publishing() and not node.last_q
+    node.description(String(data=single_xml(side)))
+    node.feedback(side, feedback)
+    node.tick()
+    assert node.state == 'ACTIVE'
+    # Mixed commands are rejected atomically.
     node.target(JointState(name=JOINT_NAMES['left'] + JOINT_NAMES['right'], position=[1.] * 12))
-    assert node.pending is pending
-    node.feedback(side, JointState(name=JOINT_NAMES[side], position=q.tolist(), velocity=[0.] * 6))
-    assert node.pending is None
+    assert not node.publishing()
+    node.target(message)
     deadline = time.monotonic() + 2.
     while time.monotonic() < deadline:
+        node.feedback(side, feedback)
         node.tick()
         if side in node.last_q and np.allclose(node.last_q[side], target, atol=1e-10, rtol=0):
             break
@@ -143,8 +150,9 @@ def test_interpolation_isolated_endpoints_and_atomic_rejection(nodes, side, meth
     assert set(node.last_q) == {side}
     other = next(s for s in SIDES if s != side)
     node.target(JointState(name=JOINT_NAMES[other], position=[2.] * 6))
+    node.feedback(side, feedback)
     node.tick()
-    assert node.pending is None and set(node.last_q) == {side}
+    assert set(node.last_q) == {side}
     np.testing.assert_allclose(node.last_q[side], target, atol=1e-10, rtol=0)
 
 
@@ -156,7 +164,7 @@ def test_cartesian_initial_motion_completion_and_recording(nodes, xml, tmp_path,
     assert set(node.models) == set(node.initial_targets) == {side}
     q = node.initial_targets[side].copy()
     node.feedback(side, JointState(name=JOINT_NAMES[side], position=q.tolist()))
-    assert node.readiness_error(time.monotonic()) == f'{side}: missing command subscriber'
+    assert node.readiness_error(time.monotonic()) == f'{side}: interpolator missing or not ACTIVE'
     sent = []
     node.target_client.publish = lambda commands: sent.append(commands)
     node.arm_publishers[side].get_subscription_count = lambda: 1

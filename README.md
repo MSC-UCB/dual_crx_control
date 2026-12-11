@@ -57,8 +57,11 @@ source install/setup.bash
 
 [`dual_arm.launch.py`](launch/dual_arm.launch.py) is the main entry point for controlling both CRX arms. It starts both robot drivers, joint-state and force/torque broadcasters, position controllers, the shared 500 Hz joint interpolator, the collision force limiter, and RViz. By default, it uses **mock hardware** and **quintic interpolation**. Starting this launch does not send motion targets; run a motion program separately to publish targets to `/crx5ia/joint_targets`. For physical robots, set `mock:=false` and configure `left_robot_ip` and `right_robot_ip`.
 
+In mock mode, pass `collision_force_limit:=false`: the mock wrench cannot arm the
+collision limiter, so the [motion gate](#motion-gate) would stay in `WAIT`.
+
 ```bash
-ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=true
+ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=true collision_force_limit:=false
 ```
 
 List all available options:
@@ -73,10 +76,10 @@ Select the only active arm with `prefix:=left_` or `prefix:=right_`:
 
 ```bash
 # Left arm only
-ros2 launch dual_crx_control single_arm.launch.py prefix:=left_ mock:=true rviz:=false
+ros2 launch dual_crx_control single_arm.launch.py prefix:=left_ mock:=true rviz:=false collision_force_limit:=false
 
 # Right arm only
-ros2 launch dual_crx_control single_arm.launch.py prefix:=right_ mock:=true rviz:=false
+ros2 launch dual_crx_control single_arm.launch.py prefix:=right_ mock:=true rviz:=false collision_force_limit:=false
 ```
 
 The default `control:=none` starts the control stack without sending motion targets.
@@ -96,10 +99,12 @@ Choose one optional control program when starting the launch:
 
 ```bash
 # Two-panel admittance GUI; the inactive panel is disabled. Click Enable to guide.
+# Admittance requires the collision limiter, so in mock the interpolator stays in
+# WAIT unless a synthetic wrench is published (as tools/test_single_arm_launch.py does).
 ros2 launch dual_crx_control single_arm.launch.py prefix:=right_ mock:=true rviz:=false control:=admittance
 
 # Automatically start a Cartesian sine motion from the measured pose.
-ros2 launch dual_crx_control single_arm.launch.py prefix:=left_ mock:=true rviz:=false control:=cartesian
+ros2 launch dual_crx_control single_arm.launch.py prefix:=left_ mock:=true rviz:=false collision_force_limit:=false control:=cartesian
 ```
 
 The launch passes `active_arms` to every selected control node. Cartesian input
@@ -135,7 +140,7 @@ default.
 ```bash
 # Terminal 1: right-arm software mock, without an automatic motion sender
 ros2 launch dual_crx_control single_arm.launch.py \
-  prefix:=right_ mock:=true rviz:=false \
+  prefix:=right_ mock:=true rviz:=false collision_force_limit:=false \
   method:=quintic input_rate_hz:=100.0 control:=none
 
 # Terminal 2: keep this terminal focused for keyboard input
@@ -198,7 +203,7 @@ When the motion finishes, the script saves joint CSV data and plots. The control
 
 To interrupt the motion, press `Ctrl+C` in terminal 2. The script stops sending targets and saves its recordings; the interpolator may finish the last accepted target before holding position. To end the mock session, then press `Ctrl+C` in terminal 1.
 
-Run only one control launch and one motion-command source for the same pair of arms. Stop the current command source before trying another mode below. If changing launch files or launch settings, stop the previous launch first.
+Run only one control launch and one motion-command source for the same pair of arms. Both launch files refuse to start when a `controller_manager` for the same arm or the `joint_interpolation` node is already running on the ROS domain, for mock as well as physical launches; use a different `ROS_DOMAIN_ID` for a parallel mock. Stop the current command source before trying another mode below. If changing launch files or launch settings, stop the previous launch first.
 
 ## Collision force stop
 
@@ -214,8 +219,9 @@ ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false \
 
 Both feedback streams, controllers, hardware and stop services must be ready,
 followed by a 3-second warmup. **Wait for `ARMED` before starting motion.** This
-warmup ignores force thresholds, not an entire scripted move to an initial pose;
-there is no command gate during startup. Missing/invalid force data or a
+warmup ignores force thresholds, not an entire scripted move to an initial pose.
+The interpolator rejects targets until the limiter is `ARMED` (see
+[motion gate](#motion-gate)). Missing/invalid force data or a
 0.2-second feedback dropout only emits a warning; it does not stop either arm.
 After arming, this sets `DEGRADED`: valid incoming samples still trigger the force
 threshold stop, and fresh valid data on both sides restores `ARMED` without warmup.
@@ -233,6 +239,32 @@ Do not infer sensor validity from an all-zero real-hardware wrench either; verif
 the FANUC force sensor/protocol and payload configuration. This software stop is
 not a hardware emergency stop, and real stopping latency has not been measured.
 See [design and validation](docs/collision_force_limiter.md).
+
+## Motion gate
+
+The 500 Hz interpolator publishes commands only while every input is ready. Its
+state is latched on `/crx5ia/interpolation/state` (`std_msgs/msg/String`), for
+example `ACTIVE` or `WAIT: left e_stopped`:
+
+| State | Meaning |
+|---|---|
+| `WAIT` | Nothing is published and targets are rejected. Reasons follow the colon. |
+| `ACTIVE` | Targets are accepted. The first target starts from the measured joints. |
+| `STOPPING` | A software input failed; the reference decelerates to rest, then `WAIT`. |
+| `FAULT` | Tracking error too large; the node exits and the launch shuts down. |
+
+The gate requires fresh joint feedback (0.1 s), joint limits from
+`/crx5ia/robot_description`, the collision limiter in `ARMED` (unless
+`collision_force_limit:=false`), and on physical arms a fresh
+`robot_status` (0.5 s) with `motion_possible` and no error, e-stop or enabled
+teach pendant. A controller-side failure drops to `WAIT` at once; after it clears,
+the gate reopens from the measured position, so the arm never jumps back to an
+old target. Targets within 1° of a URDF joint limit are rejected, and every output
+step is limited to 1.5 × max velocity × 2 ms. Motion scripts wait for `ACTIVE`;
+`ros2 topic echo /crx5ia/interpolation/state` shows why the gate is closed.
+
+If the launch's `ros2_control_node` or `interpolation_node` exits, the whole launch
+shuts down. See [docs/motion_gate.md](docs/motion_gate.md).
 
 ## Admittance hand guiding GUI
 
@@ -422,7 +454,7 @@ start the control system with quintic interpolation and a 100 Hz input rate
 
 ```bash
 ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=true method:=quintic input_rate_hz:=100.0
+  mock:=true rviz:=true collision_force_limit:=false method:=quintic input_rate_hz:=100.0
 ```
 
 For physical arms, use `mock:=false` with the configured robot IP addresses.
@@ -497,7 +529,7 @@ In terminal 1, launch with quintic interpolation (also the launch default):
 
 ```bash
 ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=true method:=quintic input_rate_hz:=100.0
+  mock:=true rviz:=true collision_force_limit:=false method:=quintic input_rate_hz:=100.0
 ```
 
 Quintic interpolation uses a fifth-degree polynomial with zero terminal velocity
@@ -546,7 +578,7 @@ for headless testing.
 
 ```bash
 ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=false method:=quintic input_rate_hz:=100.0
+  mock:=true rviz:=false collision_force_limit:=false method:=quintic input_rate_hz:=100.0
 ```
 
 The retargeting script connects to the same fixed `/crx5ia` topic tree:

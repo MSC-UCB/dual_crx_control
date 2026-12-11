@@ -1,0 +1,300 @@
+"""Motion gate, tracking monitor and output guards of the interpolator (no launch, no hardware)."""
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+import rclpy
+from rclpy.parameter import Parameter
+from sensor_msgs.msg import JointState
+from std_msgs.msg import String
+import xacro
+
+from dual_crx_control.interpolation import gate as g
+from dual_crx_control.interpolation import node as node_module
+from dual_crx_control.interpolation.node import InterpolationNode
+from dual_crx_control.interpolation.ruckig import MAX_ACCELERATION
+from dual_crx_control.robot.joint_config import JOINT_NAMES
+
+ROOT = Path(__file__).resolve().parents[1]
+SIDE = 'left'
+
+
+@pytest.fixture(scope='module')
+def description():
+    return xacro.process_file(str(ROOT / 'urdf/dual_crx.urdf.xacro')).toxml()
+
+
+# ----- pure logic -----------------------------------------------------------
+
+def ready_gate(**kw):
+    gate = g.MotionGate(['left'], require_status=True, require_limiter=True, **kw)
+    gate.limits['left'] = (np.full(6, -3.), np.full(6, 3.))
+    gate.feedback('left', 10.)
+    gate.robot_status('left', 10., motion_possible=True, in_error=False, e_stopped=False, tp_enabled=False)
+    gate.limiter('ARMED')
+    return gate
+
+
+def test_gate_opens_only_when_everything_is_ready():
+    assert ready_gate().evaluate(10.05) == (None, [])
+    empty = g.MotionGate(['left'], require_status=True, require_limiter=True)
+    kind, reasons = empty.evaluate(0.)
+    assert kind == g.CONTROLLER and any('robot_status missing' in r for r in reasons)
+    relaxed = g.MotionGate(['left'], require_status=False, require_limiter=False)
+    assert relaxed.evaluate(0.)[0] == g.SOFTWARE
+
+
+@pytest.mark.parametrize('field, text', [('motion_possible', 'motion_possible=false'),
+                                         ('in_error', 'in_error'), ('e_stopped', 'e_stopped'),
+                                         ('tp_enabled', 'tp_enabled')])
+def test_controller_status_closes_with_reason_b(field, text):
+    gate = ready_gate()
+    status = dict(motion_possible=True, in_error=False, e_stopped=False, tp_enabled=False)
+    status[field] = not status[field]
+    gate.robot_status('left', 10., **status)
+    assert gate.evaluate(10.01) == (g.CONTROLLER, [f'left {text}'])
+
+
+def test_stale_inputs():
+    gate = ready_gate()
+    kind, reasons = gate.evaluate(10. + g.FEEDBACK_TIMEOUT_SEC + .01)
+    assert kind == g.SOFTWARE and reasons == ['left joint feedback stale']
+    gate.feedback('left', 11.)
+    assert gate.evaluate(11. + .01)[0] == g.CONTROLLER  # status now older than 0.5 s
+    gate = ready_gate()
+    gate.limiter('DEGRADED')
+    assert gate.evaluate(10.01) == (g.SOFTWARE, ['collision limiter DEGRADED'])
+
+
+def test_target_limits_margin():
+    limits = {'left': (np.full(6, -1.), np.full(6, 1.))}
+    g.check_target_limits({'left': np.full(6, .9)}, limits)
+    with pytest.raises(ValueError, match='left_J3'):
+        g.check_target_limits({'left': np.array([0, 0, 1 - g.LIMIT_MARGIN_RAD / 2, 0, 0, 0])}, limits)
+
+
+def test_parse_joint_limits(description):
+    lower, upper = g.parse_joint_limits(description, 'right')
+    assert lower.shape == upper.shape == (6,) and np.all(upper > lower)
+    with pytest.raises(ValueError):
+        g.parse_joint_limits('<robot name="x"/>', 'left')
+
+
+def test_clamp_step():
+    q, clamped = g.clamp_step(np.zeros(6), np.array([1., -1, .001, 0, 0, 0]), np.full(6, .01))
+    np.testing.assert_allclose(q, [.01, -.01, .001, 0, 0, 0])
+    assert clamped
+    assert g.clamp_step(None, np.ones(6), np.full(6, .01)) == (pytest.approx(np.ones(6)), False)
+
+
+def test_tracking_monitor_tolerance_and_hold():
+    m = g.TrackingMonitor(tolerance_rad=math.radians(2), lag_sec=.2)
+    m.command('left', 0., np.zeros(6))
+    assert m.measure('left', 0., np.full(6, math.radians(1.9))) is None
+    off = np.zeros(6)
+    off[1] = math.radians(3)
+    assert m.measure('left', 0., off) is None          # starts the hold timer
+    assert m.measure('left', .03, np.zeros(6)) is None  # transient: timer resets
+    assert m.measure('left', .04, off) is None
+    assert 'left_J2' in m.measure('left', .04 + g.DEVIATION_HOLD_SEC + 1e-6, off)
+    # Moving commands widen the tolerance by lag * |v_cmd|.
+    m = g.TrackingMonitor(tolerance_rad=math.radians(2), lag_sec=.2)
+    for i in range(51):
+        m.command('left', i * .002, np.full(6, i * .002 * 1.0))  # 1 rad/s
+    lagging = np.full(6, .1 - .1 * .09)                      # ~90 ms behind
+    assert m.measure('left', .1, lagging) is None
+    assert m.measure('left', .2, lagging) is None
+
+
+# ----- node state machine -------------------------------------------------------
+
+class SimClock:
+    """Replaces the node's time module so every tick advances exactly one 2 ms period."""
+    def __init__(self):
+        self.ns = 1_000 * 10**9
+
+    def monotonic_ns(self):
+        return self.ns
+
+    def monotonic(self):
+        return self.ns * 1e-9
+
+    def advance(self):
+        self.ns += 2_000_000
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    sim = SimClock()
+    monkeypatch.setattr(node_module, 'time', sim)
+    return sim
+
+
+@pytest.fixture
+def make_node(description, clock):
+    rclpy.init(domain_id=189)
+    created = []
+
+    def create(method='quintic', **params):
+        overrides = dict(active_arms=[SIDE], method=method, input_rate_hz=50.,
+                         require_robot_status=True, require_limiter=True, **params)
+        node = InterpolationNode(parameter_overrides=[Parameter(k, value=v) for k, v in overrides.items()])
+        node.timer.cancel()
+        node.sent = []
+        node.arm_publishers[SIDE].publish = lambda m: node.sent.append(np.array(m.data))
+        node.description(String(data=description))
+        node.clock_sim = clock
+        created.append(node)
+        return node
+    yield create
+    for node in created:
+        node.destroy_node()
+    rclpy.shutdown()
+
+
+def feed(node, q, *, status=True, limiter='ARMED', **flags):
+    node.feedback(SIDE, JointState(name=JOINT_NAMES[SIDE], position=list(q), velocity=[0.] * 6))
+    if status:
+        fields = dict(motion_possible=True, in_error=False, e_stopped=False, tp_enabled=False)
+        fields.update(flags)
+        node.gate.robot_status(SIDE, node.clock_sim.monotonic(), **fields)
+    node.gate.limiter(limiter)
+
+
+def run(node, q_measured=None, ticks=1, **kw):
+    """Tick with perfect tracking (measured = last command) unless q_measured is given."""
+    for _ in range(ticks):
+        q = q_measured if q_measured is not None else (node.sent[-1] if node.sent else HOME)
+        node.clock_sim.advance()
+        feed(node, q, **kw)
+        node.tick()
+
+
+def target(node, q):
+    node.target(JointState(name=JOINT_NAMES[SIDE], position=list(q)))
+
+
+HOME = np.array([0., .5, -.5, 0., 1., 0.])
+
+
+def test_wait_until_all_inputs_ready(make_node):
+    node = make_node()
+    node.tick()
+    assert node.state == 'WAIT'
+    assert 'joint feedback stale' in node.published_state
+    run(node, HOME, limiter='WAITING')
+    assert node.state == 'WAIT' and 'collision limiter WAITING' in node.reasons
+    run(node, HOME, tp_enabled=True)
+    assert node.state == 'WAIT' and node.reasons == [f'{SIDE} tp_enabled']
+    target(node, HOME + .1)
+    assert not node.publishing()
+    run(node, HOME)
+    assert node.state == 'ACTIVE' and node.published_state == 'ACTIVE'
+
+
+def test_reason_b_stops_publishing_immediately(make_node):
+    node = make_node()
+    run(node, HOME)
+    target(node, HOME + .2)
+    run(node, ticks=20)
+    assert node.publishing() and len(node.sent) == 20
+    run(node, ticks=1, e_stopped=True)
+    assert node.state == 'WAIT' and node.reasons == [f'{SIDE} e_stopped']
+    assert not node.publishing() and len(node.sent) == 20
+
+
+@pytest.mark.parametrize('method', ['quintic', 'ruckig'])
+def test_reason_a_stops_smoothly_then_waits(make_node, method):
+    node = make_node(method)
+    run(node, HOME)
+    target(node, HOME + .5)
+    run(node, ticks=60)
+    assert node.state == 'ACTIVE'
+    moving = np.max(np.abs(node.sent[-1] - node.sent[-2])) * 500
+    assert moving > .1
+    run(node, ticks=1, limiter='DEGRADED')
+    assert node.state == 'STOPPING'
+    target(node, HOME)  # rejected while stopping
+    for _ in range(3000):
+        if node.state == 'WAIT':
+            break
+        run(node, ticks=1, limiter='DEGRADED')
+    assert node.state == 'WAIT' and node.reasons == ['collision limiter DEGRADED']
+    q = np.array(node.sent)
+    assert np.all(np.abs(q[-1] - HOME) < .5 - 1e-3), 'must stop before the old target'
+    v = np.diff(q, axis=0) * 500
+    a = np.diff(v, axis=0) * 500
+    assert np.all(np.max(np.abs(a), axis=0) < 1.5 * np.array(MAX_ACCELERATION)), 'velocity must stay continuous'
+    assert np.max(np.abs(v[-1])) < 1e-2, 'must end at rest'
+    count = len(node.sent)
+    run(node, ticks=5, limiter='DEGRADED')
+    assert len(node.sent) == count
+
+
+def test_reason_a_without_motion_waits_at_once(make_node):
+    node = make_node('linear')
+    run(node, HOME)
+    run(node, HOME, limiter='DEGRADED')
+    assert node.state == 'WAIT' and not node.sent
+
+
+@pytest.mark.parametrize('method', ['quintic', 'ruckig', 'linear', 'cubic'])
+def test_resume_starts_from_measured_position(make_node, method):
+    """Regression for P2: after WAIT the robot may have been moved; never jump back."""
+    node = make_node(method)
+    run(node, HOME)
+    target(node, HOME + .05)
+    run(node, ticks=200)
+    run(node, ticks=1, e_stopped=True)
+    assert node.state == 'WAIT'
+    moved = HOME + np.array([.3, -.2, .1, 0, 0, 0])  # e.g. hand-guided during the stop
+    run(node, moved)
+    assert node.state == 'ACTIVE'
+    count = len(node.sent)
+    target(node, moved + .001)
+    run(node, moved, ticks=1)
+    first = node.sent[count]
+    assert np.max(np.abs(first - moved)) < 2e-3
+    assert np.max(np.abs(first - (HOME + .05))) > .05
+
+
+def test_tracking_fault_exits(make_node):
+    node = make_node()
+    run(node, HOME)
+    target(node, HOME + .3)
+    for _ in range(2000):
+        run(node, HOME)  # arm does not follow
+        if node.state == 'FAULT':
+            break
+    assert node.state == 'FAULT' and node.exit_code == 1
+    assert 'tracking error' in node.reasons[0]
+    count = len(node.sent)
+    run(node, HOME, ticks=5)
+    assert len(node.sent) == count
+
+
+def test_out_of_limit_target_rejected(make_node):
+    node = make_node()
+    run(node, HOME)
+    lower, upper = node.gate.limits[SIDE]
+    bad = HOME.copy()
+    bad[0] = upper[0] - g.LIMIT_MARGIN_RAD / 2
+    target(node, bad)
+    assert not node.publishing()
+    good = HOME.copy()
+    good[0] = upper[0] - 2 * g.LIMIT_MARGIN_RAD
+    target(node, good)
+    assert node.publishing()
+
+
+def test_output_step_is_limited(make_node):
+    node = make_node()
+    run(node, HOME)
+    target(node, HOME + .01)
+    run(node, ticks=1)
+    jump = node.sent[-1] + 1.0
+    node.planner.step = lambda timestamp=None: {SIDE: jump.copy()}
+    before = node.sent[-1].copy()
+    run(node, before, ticks=1)
+    np.testing.assert_allclose(np.abs(node.sent[-1] - before), node.max_step, rtol=1e-12)

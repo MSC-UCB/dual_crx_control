@@ -1,9 +1,11 @@
 """Publish joint targets without owning interpolation policy."""
 import numpy as np
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 
 from dual_crx_control.robot.joint_config import (
-    JOINT_NAMES, JOINT_TARGETS_TOPIC, SIDES, canonical_side)
+    INTERPOLATION_STATE_TOPIC, JOINT_NAMES, JOINT_TARGETS_TOPIC, SIDES, canonical_side)
 
 
 class JointTargetClient:
@@ -14,9 +16,19 @@ class JointTargetClient:
         self.arms = tuple(s for s in SIDES if s in selected)
         self.publisher = node.create_publisher(JointState, JOINT_TARGETS_TOPIC, 1)
         self.parts = {}
+        # The interpolator rejects targets unless its motion gate is ACTIVE.
+        self.interpolation_state = ''
+        node.create_subscription(
+            String, INTERPOLATION_STATE_TOPIC, self._state,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
+    def _state(self, message):
+        self.interpolation_state = message.data
 
     def available(self):
-        return self.publisher.get_subscription_count() > 0
+        """True when the interpolator subscribes and reports ACTIVE."""
+        return (self.publisher.get_subscription_count() > 0
+                and self.interpolation_state.split(':', 1)[0] == 'ACTIVE')
 
     def publish(self, commands):
         if set(commands) != set(self.arms):
@@ -38,7 +50,8 @@ class ArmTargetPublisher:
         self.client, self.side = client, side
 
     def get_subscription_count(self):
-        return self.client.publisher.get_subscription_count()
+        # Zero unless the interpolator is ACTIVE, so callers wait like for a missing subscriber.
+        return self.client.publisher.get_subscription_count() if self.client.available() else 0
 
     def publish(self, message):
         self.client.parts[self.side] = list(message.data)

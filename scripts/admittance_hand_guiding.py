@@ -386,7 +386,7 @@ class AdmittanceNode(Node):
         if now >= self.next_graph_check:
             self.next_graph_check = now+.5
             self.chain_error = (
-                'missing interpolation subscriber' if not self.target_clients[self.active_arms].available() else
+                'interpolator missing or not ACTIVE' if not self.target_clients[self.active_arms].available() else
                 'collision limiter unavailable' if self.count_publishers(LIMITER_TOPIC) == 0 else
                 'another joint-target publisher is active' if self.count_publishers(JOINT_TARGETS_TOPIC) > len(self.target_clients) else '')
         proposals = {}

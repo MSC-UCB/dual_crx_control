@@ -17,10 +17,12 @@ import numpy as np
 import pytest
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 
 from dual_crx_control.robot.joint_config import (
-    INTERPOLATED_COMMANDS_TOPIC, JOINT_NAMES, JOINT_STATES_TOPIC,
+    INTERPOLATED_COMMANDS_TOPIC, INTERPOLATION_STATE_TOPIC, JOINT_NAMES, JOINT_STATES_TOPIC,
     JOINT_TARGETS_TOPIC, SIDES, arm_topic)
 
 
@@ -55,7 +57,7 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, mode):
     with log_path.open('w') as log:
         process = subprocess.Popen(
             ['ros2', 'launch', 'dual_crx_control', 'dual_arm.launch.py',
-             'mock:=true', 'rviz:=false',
+             'mock:=true', 'rviz:=false', 'collision_force_limit:=false',
              f'method:={method}', 'input_rate_hz:=10.0',
              f'ruckig_target_mode:={mode}'],
             env=environment, stdout=log, stderr=subprocess.STDOUT,
@@ -71,10 +73,13 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, mode):
         node.create_subscription(JointState, arm_topic(side, 'joint_states'),
                                  arm_feedback[side].append, 10)
     node.create_subscription(JointState, INTERPOLATED_COMMANDS_TOPIC, commands.append, 100)
+    gate = []
+    node.create_subscription(String, INTERPOLATION_STATE_TOPIC, lambda m: gate.append(m.data),
+                             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     try:
         def has_complete_feedback():
             required = {name for side in SIDES for name in JOINT_NAMES[side]}
-            return (targets.get_subscription_count() > 0
+            return (targets.get_subscription_count() > 0 and gate and gate[-1] == 'ACTIVE'
                     and node.count_publishers(INTERPOLATED_COMMANDS_TOPIC) > 0
                     and all(arm_feedback[side] for side in SIDES)
                     and any(required.issubset(message.name)
