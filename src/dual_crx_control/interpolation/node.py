@@ -64,8 +64,8 @@ class InterpolationNode(Node):
             self.planner = self.ruckig
             self.get_logger().info(
                 f'Ruckig at {OUTPUT_RATE_HZ:g} Hz; max velocity={MAX_VELOCITY} rad/s; '
-                f'experimental max acceleration={MAX_ACCELERATION} rad/s²; '
-                f'experimental max jerk={MAX_JERK} rad/s³')
+                f'max acceleration={MAX_ACCELERATION} rad/s²; '
+                f'max jerk={MAX_JERK} rad/s³ (1/3 of controller J519 limits)')
         elif self.method == 'quintic':
             from dual_crx_control.interpolation.quintic import QuinticInterpolation
             from dual_crx_control.interpolation.ruckig import (
@@ -77,7 +77,7 @@ class InterpolationNode(Node):
             self.get_logger().info(
                 f'Quintic at {OUTPUT_RATE_HZ:g} Hz; nominal horizon={1/self.input_rate:g} s; '
                 'zero terminal velocity/acceleration; horizon extends to satisfy '
-                'the same experimental planning limits as Ruckig')
+                'the same planning limits as Ruckig')
         self.positions, self.segments, self.last_q, self.last_publish = {}, {}, {}, {}
         self.history = {s: deque(maxlen=5) for s in self.active_arms}
         self.pending = None

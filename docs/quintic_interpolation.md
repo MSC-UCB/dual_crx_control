@@ -42,7 +42,10 @@ Jerk is bounded, but may jump at segment boundaries; this is C2, not C3 continui
   is rounded up to a 2 ms output tick, until all active joints pass. This is a
   conservative feasible duration, not the shortest possible quintic duration.
 - Limits are shared with Ruckig's `MAX_VELOCITY`, `MAX_ACCELERATION`, and
-  `MAX_JERK`. These acceleration/jerk values remain experimental planning limits.
+  `MAX_JERK`. Velocity limits come from the CRX-5iA URDF. Acceleration and jerk
+  limits are 1/3 of the J519 Stream Motion allowable limits (full payload, most
+  conservative bin) read from both controllers; see
+  `src/dual_crx_control/interpolation/ruckig.py`.
 - Repeated identical targets do not restart the horizon. With no further target,
   the current trajectory finishes and holds with exactly zero velocity and
   acceleration. `ruckig_target_timeout` does not apply to this method.

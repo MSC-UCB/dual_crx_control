@@ -9,11 +9,17 @@ from dual_crx_control.robot.joint_config import SIDES
 
 # CRX-5iA model: fanuc_crx_description/urdf/crx5ia_urdf_macro.xacro.
 MAX_VELOCITY = tuple(math.radians(v) for v in (150, 150, 180, 225, 225, 225))
-# Experimental planning values, NOT verified CRX-5iA hardware acceleration limits.
-# Starting point: fanuc_moveit_config/config/joint_limits.yaml (CRX-10iA).
-MAX_ACCELERATION = (3.0, 3.0, 4.5, 8.0, 8.0, 4.5)
-# Experimental 0.1 s acceleration ramp: jerk = acceleration / 0.1.
-MAX_JERK = (30.0, 30.0, 45, 80.0, 80.0, 45.0)
+# J519 Stream Motion allowable upper limits read from both CRX-5iA controllers
+# on 2026-12-10 (identical): full payload, bin 19 = the most conservative bin
+# (highest TCP speed). Exceeding them raises a Stream Motion alarm.
+CONTROLLER_ACCELERATION_LIMIT_DEG = (937.5, 937.5, 1125.0, 1406.25, 1406.25, 1406.25)  # deg/s²
+CONTROLLER_JERK_LIMIT_DEG = (11718.75, 11718.75, 14062.5, 17578.125, 17578.125, 17578.125)  # deg/s³
+# Planning limits = 1/3 of the controller limits, in rad, rounded down to 1e-4.
+# Kept as literals because tools/ruckig_timing.py parses them with ast.literal_eval;
+# tools/test_controller_limits.py checks them against the controller values.
+CONTROLLER_LIMIT_FRACTION = 1 / 3
+MAX_ACCELERATION = (5.4541, 5.4541, 6.5449, 8.1812, 8.1812, 8.1812)  # rad/s²
+MAX_JERK = (68.1769, 68.1769, 81.8123, 102.2653, 102.2653, 102.2653)  # rad/s³
 
 
 class RuckigInterpolation:
