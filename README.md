@@ -238,6 +238,10 @@ For ordinary mock demonstrations without synthetic force feedback, use
 Do not infer sensor validity from an all-zero real-hardware wrench either; verify
 the FANUC force sensor/protocol and payload configuration. This software stop is
 not a hardware emergency stop, and real stopping latency has not been measured.
+The controller's force estimate also changes during free motion: a J1 sine of
+±5° at a 1.2 s period read up to 10–11 N with no contact (±10° at 1.8 s: 6 N;
+J4 ±10° at 1.2 s: 3–5 N), against ±0.1 N at rest. Faster J1 motion can therefore
+trip the 20 N limit (measured 2026-12-11).
 See [design and validation](docs/collision_force_limiter.md).
 
 ## Motion gate

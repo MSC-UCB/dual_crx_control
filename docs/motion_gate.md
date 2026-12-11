@@ -66,9 +66,30 @@ the first commands of a target arriving in that window would have been dropped.
   per joint. A clamp logs a warning; it should only happen after a timer stall.
 - **Tracking monitor** (only while `ACTIVE`): fault when
   `|q_measured − q_last_command| > tracking_tolerance_deg + tracking_lag_sec × max |v_cmd|`
-  over the last 0.2 s, held for 50 ms. Defaults: 2° and 0.2 s. These were sized
-  from slow tests (lag about 90 ms at the 1000 mm/s clamp); recalibrate them with
-  faster motion.
+  over the last 0.2 s, held for 50 ms. Defaults: 2° and 0.2 s.
+
+### Tracking calibration (2026-12-11)
+
+`joint_sine.py` runs on both arms with the 1000 mm/s speed clamp, payload schedule 2
+and the default `out_cmd_interp_buff_target:=8`. The rule was replayed on each
+recording; *ratio* is the largest error/allowed value (a fault needs 1.0 for 50 ms).
+
+| Arm | Joint | Amplitude, period | Peak command speed | Max error | Lag | Ratio |
+|---|---|---|---|---|---|---|
+| left | J1 | 1°, 2 s | 3.2°/s | 0.29° | 88 ms | 0.11 |
+| left | J1 | 5°, 1.2 s | 21.6°/s | 1.94° | 88 ms | 0.31 |
+| left | J1 | 10°, 1.8 s | 32.4°/s | 2.92° | 86 ms | 0.34 |
+| left | J4 | 10°, 1.8 s | 33.8°/s | 3.02° | 86 ms | 0.35 |
+| left | J4 | 10°, 1.2 s | 45.3°/s | 4.10° | 88 ms | 0.37 |
+| right | J1 | 5°, 1.2 s | 21.1°/s | 1.86° | 88 ms | 0.31 |
+| right | J1 | 10°, 1.8 s | 32.5°/s | 2.92° | 88 ms | 0.34 |
+| right | J4 | 10°, 1.2 s | 45.3°/s | 4.05° | 88 ms | 0.37 |
+
+The error is a pure delay of about 88 ms on both arms and joints (error ≈ 0.09 s ×
+speed, no offset). With the 0.2 s lag term, the ratio approaches 0.09/0.2 ≈ 0.44 at
+any higher speed, so the defaults keep a margin of about 2.3× without false trips.
+Speeds above 45°/s were not tested. More interpolation buffer adds about 1.9 ms
+of lag per entry.
 
 ## Recovery after the pendant or an e-stop
 
