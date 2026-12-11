@@ -113,7 +113,7 @@ def launch_setup(context):
         output="screen",
         # fanuc_driver 2.5.0 replaces rclcpp's SIGINT handler without chaining it (FanucClient::
         # signalHandler only stops streaming), so this process ignores SIGINT. Send SIGTERM after
-        # 1 s instead of the default 5 s; rclcpp then shuts down normally.
+        # 1 s instead of the default 5 s; rclcpp then shuts down normally. Upstream: fanuc_driver#76.
         sigterm_timeout="1",
     )
     robot2 = Node(
@@ -123,7 +123,7 @@ def launch_setup(context):
         output="screen",
         # fanuc_driver 2.5.0 replaces rclcpp's SIGINT handler without chaining it (FanucClient::
         # signalHandler only stops streaming), so this process ignores SIGINT. Send SIGTERM after
-        # 1 s instead of the default 5 s; rclcpp then shuts down normally.
+        # 1 s instead of the default 5 s; rclcpp then shuts down normally. Upstream: fanuc_driver#76.
         sigterm_timeout="1",
     )
     forward_spawners = [
