@@ -52,23 +52,23 @@ class RuckigInterpolation:
             if q.shape != (6,) or not np.isfinite(q).all():
                 raise ValueError('Ruckig targets must be finite six-joint vectors')
             target_velocity = np.zeros(6)
+            # Stream mode passes no target acceleration: a second difference of
+            # sampled targets lags by a period and makes Ruckig overshoot.
             target_acceleration = np.zeros(6)
             if self.mode == 'stream':
                 state = self.stream_state.get(side)
                 if state is not None:
-                    elapsed = timestamp - state['timestamp']
-                    if elapsed <= 0:
-                        elapsed = self.input_period
+                    # Arrival times jitter by a few ms (callbacks wait for the
+                    # 500 Hz tick); dividing by them turned that into velocity
+                    # noise, overshoot and ~200 ms lag at 100 Hz on hardware.
+                    # Publishers run on a fixed-rate timer, so count whole input
+                    # periods instead: at least one, a dropped sample counts two.
+                    periods = max(1, round((timestamp - state['timestamp']) / self.input_period))
                     target_velocity = np.clip(
-                        (q - state['target']) / elapsed,
+                        (q - state['target']) / (periods * self.input_period),
                         -np.asarray(MAX_VELOCITY), np.asarray(MAX_VELOCITY))
-                    target_acceleration = np.clip(
-                        (target_velocity - state['velocity']) / elapsed,
-                        -np.asarray(MAX_ACCELERATION), np.asarray(MAX_ACCELERATION))
                 self.stream_state[side] = {
-                    'target': q.copy(), 'timestamp': timestamp,
-                    'velocity': target_velocity.copy(),
-                    'acceleration': target_acceleration.copy(), 'holding': False,
+                    'target': q.copy(), 'timestamp': timestamp, 'holding': False,
                 }
             self.generator.target(
                 SIDES.index(side), q, positions[side], velocities[side],

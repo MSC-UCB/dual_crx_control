@@ -23,8 +23,10 @@ Main arguments and defaults:
     linear/cubic use 1/input_rate_hz as the transition time; match the actual input rate.
     ruckig_target_mode:=waypoint keeps rest-to-rest targets; stream is explicit opt-in.
     In stream mode input_rate_hz supplies the reference period and the target timeout
-    returns to hold after a dropout. Stream mode may add up to one reference period of
-    phase lag while preserving the configured velocity, acceleration and jerk limits.
+    returns to hold after a dropout. Target velocity is the step over whole input
+    periods (arrival jitter ignored), so input_rate_hz must match the publisher.
+    Stream mode may add up to one reference period of phase lag while preserving
+    the configured velocity, acceleration and jerk limits.
     In waypoint mode Ruckig uses limits, not input_rate_hz, to set arrival time.
     method:=quintic spreads a zero-terminal-velocity/acceleration transition over
     one nominal input period, extending it when derivative limits require more time.

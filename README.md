@@ -657,7 +657,9 @@ The interpolator publishes at 500 Hz. For linear/cubic modes, `input_rate_hz`
 sets the expected input rate and interpolation horizon; it does not throttle the
 target publisher. For Ruckig, it sets the reference period only when
 `ruckig_target_mode:=stream`; waypoint mode keeps its limit-selected arrival
-time. For quintic, it sets the nominal minimum transition time; derivative limits
+time. In stream mode the target velocity is the step divided by a whole
+number of input periods, so set `input_rate_hz` to the publisher's rate. For
+quintic, it sets the nominal minimum transition time; derivative limits
 can extend that time. Use `ros2 topic list`, `ros2 topic info <topic>`, and
 `ros2 topic echo <topic> --once` to inspect a running system.
 

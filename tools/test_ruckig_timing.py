@@ -82,6 +82,41 @@ def test_stream_mode_preserves_motion_between_reference_samples_and_times_out_to
     assert np.count_nonzero(np.abs(differences[350:]) < 1e-8) > 30
 
 
+@pytest.mark.parametrize('rate', [50., 100.])
+def test_stream_mode_tracks_a_sine_despite_arrival_jitter(rate):
+    """Targets published on a fixed timer arrive 0-2 ms late (500 Hz executor).
+
+    Dividing by raw arrival times gave ~3.5 deg deviation and 46 deg/s peaks for
+    this 26 deg/s sine at 100 Hz (hardware: 200 ms lag); whole input periods do not.
+    """
+    rng = np.random.default_rng(0)
+    amplitude, period = np.radians(5), 1.2
+    published = np.arange(int(3.6 * rate)) / rate
+    arrival = np.maximum.accumulate(published + rng.uniform(0, .002, published.size))
+    reference = amplitude * np.sin(2 * np.pi * published / period) * np.clip(published / .6, 0, 1)
+    generator = RuckigInterpolation(DT, mode='stream', input_period=1 / rate, target_timeout=2 / rate)
+    zero = {'left': np.zeros(6)}
+    times, samples, k = [], [], 0
+    for tick in range(1, int(published[-1] / DT)):
+        now = tick * DT
+        while k < published.size and arrival[k] <= now:
+            target = np.zeros(6)
+            target[0] = reference[k]
+            generator.target({'left': target}, zero, zero, timestamp=arrival[k])
+            k += 1
+        times.append(now)
+        samples.append(generator.step(timestamp=now)['left'][0])
+    times, samples = np.array(times), np.array(samples)
+    steady = times > 1.
+    lag = min(np.arange(0, .2, .002), key=lambda d: np.mean(
+        (np.interp(times[steady] - d, published, reference) - samples[steady]) ** 2))
+    deviation = samples[steady] - np.interp(times[steady] - lag, published, reference)
+    speed = np.abs(np.gradient(samples, times))[steady]
+    assert lag < .08
+    assert np.degrees(np.abs(deviation).max()) < .6
+    assert speed.max() < 1.15 * amplitude * 2 * np.pi / period
+
+
 def test_stream_mode_rejects_invalid_configuration_and_timestamp():
     with pytest.raises(ValueError):
         RuckigInterpolation(DT, mode='stream')
