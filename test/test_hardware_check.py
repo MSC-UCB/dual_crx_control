@@ -74,7 +74,12 @@ def test_expect_motion_requires_motion_limiter_and_interpolator():
     d = data(limiter='ARMED', interpolation='ACTIVE')
     for side in ('left', 'right'):
         d[side]['status']['motion_possible'] = True
-    assert summary(evaluate(d, Options(expect_motion=True), NOW))[0] == OK
+    checks = evaluate(d, Options(expect_motion=True), NOW)
+    assert summary(checks)[0] == OK
+    assert levels(checks, 'global', 'limiter') == levels(checks, 'global', 'interpolation') == [OK]
+    d.update(limiter='WARMUP', interpolation='WAIT: collision limiter WARMUP')
+    checks = evaluate(d, Options(expect_motion=True), NOW)
+    assert levels(checks, 'global', 'limiter') == levels(checks, 'global', 'interpolation') == [WARN]
 
 
 @pytest.mark.parametrize('key,state', [('limiter', 'TRIPPED'), ('limiter', 'STOP_FAILED'),

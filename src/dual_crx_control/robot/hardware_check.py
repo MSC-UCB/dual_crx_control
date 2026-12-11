@@ -112,7 +112,10 @@ def evaluate(data, options, now):
             add('global', key, FAIL if options.expect_motion else INFO,
                 'no state received' + ('' if options.expect_motion else ' (not running; expected with read_only:=true)'))
         else:
-            add('global', key, FAIL if state.split(':')[0] in blocking else INFO, state)
+            name = state.split(':')[0]
+            ready = name == ('ARMED' if key == 'limiter' else 'ACTIVE')
+            add('global', key, FAIL if name in blocking else OK if ready
+                else WARN if options.expect_motion else INFO, state)
     return checks
 
 
