@@ -33,6 +33,7 @@ def ready_gate(**kw):
     gate.feedback('left', 10.)
     gate.robot_status('left', 10., motion_possible=True, in_error=False, e_stopped=False, tp_enabled=False)
     gate.limiter('ARMED')
+    gate.command_controller('left', True)
     return gate
 
 
@@ -41,8 +42,16 @@ def test_gate_opens_only_when_everything_is_ready():
     empty = g.MotionGate(['left'], require_status=True, require_limiter=True)
     kind, reasons = empty.evaluate(0.)
     assert kind == g.CONTROLLER and any('robot_status missing' in r for r in reasons)
-    relaxed = g.MotionGate(['left'], require_status=False, require_limiter=False)
+    relaxed = g.MotionGate(['left'], require_status=False, require_limiter=False, require_controller=False)
     assert relaxed.evaluate(0.)[0] == g.SOFTWARE
+
+
+def test_inactive_command_controller_closes_with_reason_b():
+    gate = ready_gate()
+    gate.command_controller('left', False)
+    assert gate.evaluate(10.01) == (g.CONTROLLER, ['left forward_position_controller not active'])
+    gate = g.MotionGate(['left'], require_status=False, require_limiter=False)
+    assert 'left forward_position_controller not active' in gate.evaluate(0.)[1]
 
 
 @pytest.mark.parametrize('field, text', [('motion_possible', 'motion_possible=false'),
@@ -153,8 +162,9 @@ def make_node(description, clock):
     rclpy.shutdown()
 
 
-def feed(node, q, *, status=True, limiter='ARMED', **flags):
+def feed(node, q, *, status=True, limiter='ARMED', controller=True, **flags):
     node.feedback(SIDE, JointState(name=JOINT_NAMES[SIDE], position=list(q), velocity=[0.] * 6))
+    node.gate.command_controller(SIDE, controller)
     if status:
         fields = dict(motion_possible=True, in_error=False, e_stopped=False, tp_enabled=False)
         fields.update(flags)
@@ -191,6 +201,20 @@ def test_wait_until_all_inputs_ready(make_node):
     assert not node.publishing()
     run(node, HOME)
     assert node.state == 'ACTIVE' and node.published_state == 'ACTIVE'
+
+
+def test_gate_opens_only_after_command_controller_is_active(make_node):
+    """Regression: after auto recovery the gate must not open before the controller can take commands."""
+    node = make_node()
+    run(node, HOME, controller=False)
+    assert node.state == 'WAIT' and node.reasons == [f'{SIDE} forward_position_controller not active']
+    run(node, HOME)
+    assert node.state == 'ACTIVE'
+    target(node, HOME + .1)
+    run(node, ticks=5)
+    count = len(node.sent)
+    run(node, ticks=1, controller=False)
+    assert node.state == 'WAIT' and len(node.sent) == count
 
 
 def test_reason_b_stops_publishing_immediately(make_node):

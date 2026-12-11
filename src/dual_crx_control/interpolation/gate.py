@@ -71,10 +71,12 @@ def clamp_step(previous, q, max_step):
 class MotionGate:
     """Track gate inputs; ``evaluate(now)`` returns (kind, reasons) with kind None when open."""
 
-    def __init__(self, arms, *, require_status, require_limiter):
+    def __init__(self, arms, *, require_status, require_limiter, require_controller=True):
         self.arms = tuple(arms)
         self.require_status, self.require_limiter = require_status, require_limiter
+        self.require_controller = require_controller
         self.feedback_at, self.status = {}, {}
+        self.controller_active = {}
         self.limiter_state = None
         self.limits = {}
 
@@ -86,6 +88,10 @@ class MotionGate:
 
     def limiter(self, state):
         self.limiter_state = state
+
+    def command_controller(self, side, active):
+        """Whether the arm's forward_position_controller is active (commands are not dropped)."""
+        self.controller_active[side] = bool(active)
 
     def evaluate(self, now):
         controller, software = [], []
@@ -99,6 +105,9 @@ class MotionGate:
                 controller += [f'{side} {text}' for text, bad in (
                     ('motion_possible=false', not possible), ('in_error', error),
                     ('e_stopped', estop), ('tp_enabled', tp)) if bad]
+        if self.require_controller:
+            controller += [f'{side} forward_position_controller not active'
+                           for side in self.arms if not self.controller_active.get(side)]
         for side in self.arms:
             at = self.feedback_at.get(side)
             if at is None or now - at > FEEDBACK_TIMEOUT_SEC:

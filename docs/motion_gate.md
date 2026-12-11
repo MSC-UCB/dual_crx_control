@@ -41,6 +41,7 @@ It is republished only when the text changes.
 | `/crx5ia/collision_force_limiter/state` = `ARMED` | `collision_force_limit:=true` | `collision limiter <state>` | A |
 | `fanuc_gpio_controller/robot_status` within 0.5 s | `mock:=false` | `robot_status missing/stale` | B |
 | `motion_possible` true; `in_error`, `e_stopped`, `tp_enabled` false | `mock:=false` | the flag name | B |
+| `forward_position_controller` active (`/<arm>/controller_manager/activity`) | always | `forward_position_controller not active` | B |
 
 **Kind A** (software side): the hardware still follows commands, so the reference
 decelerates smoothly (`STOPPING`). **Kind B** (controller side): the controller no
@@ -48,9 +49,14 @@ longer follows commands, so the node stops publishing at once and enters `WAIT`.
 
 The launch files set `require_robot_status = not mock` and
 `require_limiter = collision_force_limit`. The node's own defaults are `true`
-(fail closed) for direct `ros2 run`. [tools/dual_mock_robot.py](../tools/dual_mock_robot.py)
-publishes the latched description; run the interpolator next to it with
-`require_robot_status:=false require_limiter:=false`.
+(fail closed) for direct `ros2 run`, and `require_controller` is always true in the
+launch files. [tools/dual_mock_robot.py](../tools/dual_mock_robot.py)
+has no controller_manager; it publishes the latched description, so run the
+interpolator next to it with `require_robot_status:=false require_limiter:=false require_controller:=false`.
+
+The controller input closes a gap seen during automatic recovery: robot_status
+reported `motion_possible` about 20 ms before the controller was reactivated, so
+the first commands of a target arriving in that window would have been dropped.
 
 ## Output guards
 

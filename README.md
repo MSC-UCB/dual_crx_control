@@ -255,7 +255,7 @@ example `ACTIVE` or `WAIT: left e_stopped`:
 
 The gate requires fresh joint feedback (0.1 s), joint limits from
 `/crx5ia/robot_description`, the collision limiter in `ARMED` (unless
-`collision_force_limit:=false`), and on physical arms a fresh
+`collision_force_limit:=false`), an active `forward_position_controller`, and on physical arms a fresh
 `robot_status` (0.5 s) with `motion_possible` and no error, e-stop or enabled
 teach pendant. A controller-side failure drops to `WAIT` at once; after it clears,
 the gate reopens from the measured position, so the arm never jumps back to an

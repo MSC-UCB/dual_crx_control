@@ -157,7 +157,8 @@ def test_ros_mock_both_arms_and_watchdog():
         mock = DualMockRobot(parameter_overrides=[Parameter('robot_description', value=description)])
         nodes.append(mock)
         interpolator = InterpolationNode(namespace='crx5ia', parameter_overrides=[
-            Parameter('require_robot_status', value=False), Parameter('require_limiter', value=False)])
+            Parameter('require_robot_status', value=False), Parameter('require_limiter', value=False),
+            Parameter('require_controller', value=False)])
         assert interpolator.method == 'quintic'
         nodes.append(interpolator)
         keyboard = KeyboardControl(read_key, parameter_overrides=[Parameter('robot_description', value=description)])

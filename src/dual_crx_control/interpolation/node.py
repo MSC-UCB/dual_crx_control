@@ -12,7 +12,8 @@ States (published on /crx5ia/interpolation/state, transient local):
   the launch shuts down.
 
 A controller-side failure (reason B: e-stop, alarm, pendant enabled, lost
-motion control) drops to WAIT at once, because the hardware no longer follows.
+motion control, forward_position_controller not active) drops to WAIT at once,
+because the hardware no longer follows.
 """
 from collections import deque
 from functools import partial
@@ -25,7 +26,8 @@ import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from lifecycle_msgs.msg import State
 from rcl_interfaces.msg import ParameterDescriptor
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray, String
@@ -40,6 +42,8 @@ from dual_crx_control.robot.joint_config import (
     LIMITER_STATE_TOPIC, ROBOT_DESCRIPTION_TOPIC, SIDES, arm_topic, declare_active_arms)
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+LATCHED_RELIABLE = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                              reliability=ReliabilityPolicy.RELIABLE)
 
 
 def joint_targets(message):
@@ -74,12 +78,14 @@ class InterpolationNode(Node):
         # Fail closed by default; the launch files pass explicit values.
         require_status = self.declare_parameter('require_robot_status', True, read_only).value
         require_limiter = self.declare_parameter('require_limiter', True, read_only).value
+        require_controller = self.declare_parameter('require_controller', True, read_only).value
         tolerance = self.declare_parameter('tracking_tolerance_deg', DEFAULT_TOLERANCE_DEG, read_only).value
         lag = self.declare_parameter('tracking_lag_sec', DEFAULT_TOLERANCE_LAG_SEC, read_only).value
 
         from dual_crx_control.interpolation.ruckig import MAX_ACCELERATION, MAX_JERK, MAX_VELOCITY
         self.max_step = np.asarray(MAX_VELOCITY) / OUTPUT_RATE_HZ * STEP_FACTOR
-        self.gate = MotionGate(self.active_arms, require_status=require_status, require_limiter=require_limiter)
+        self.gate = MotionGate(self.active_arms, require_status=require_status, require_limiter=require_limiter,
+                               require_controller=require_controller)
         self.monitor = TrackingMonitor(tolerance_rad=math.radians(tolerance), lag_sec=lag)
         self.positions, self.velocities = {}, {}
         self.state, self.reasons, self.published_state = WAIT, ['starting'], None
@@ -95,7 +101,8 @@ class InterpolationNode(Node):
                      'zero terminal velocity/acceleration; horizon extends to satisfy '
                      'the same planning limits as Ruckig')
         log.info(f'Motion gate: robot_status={"required" if require_status else "not required"}, '
-                 f'collision limiter={"required" if require_limiter else "not required"}; '
+                 f'collision limiter={"required" if require_limiter else "not required"}, '
+                 f'forward_position_controller={"required" if require_controller else "not required"}; '
                  f'tracking fault above {tolerance:g} deg + {lag:g} s x |v_cmd| for '
                  f'{1000 * self.monitor.hold:.0f} ms')
 
@@ -105,6 +112,10 @@ class InterpolationNode(Node):
                 Float64MultiArray, arm_topic(side, 'forward_position_controller/commands'), 1)
             self.create_subscription(JointState, arm_topic(side, 'joint_states'),
                                      partial(self.feedback, side), qos_profile_sensor_data)
+            if require_controller:
+                from controller_manager_msgs.msg import ControllerManagerActivity
+                self.create_subscription(ControllerManagerActivity, arm_topic(side, 'controller_manager/activity'),
+                                         partial(self.activity, side), LATCHED_RELIABLE)
             if require_status:
                 from fanuc_msgs.msg import RobotStatus
                 self.create_subscription(RobotStatus, arm_topic(side, 'fanuc_gpio_controller/robot_status'),
@@ -153,6 +164,11 @@ class InterpolationNode(Node):
             self.get_logger().error(f'robot_description rejected: {exc}')
             return
         self.gate.limits = limits
+
+    def activity(self, side, msg):
+        self.gate.command_controller(side, any(
+            c.name == 'forward_position_controller' and c.state.id == State.PRIMARY_STATE_ACTIVE
+            for c in msg.controllers))
 
     def robot_status(self, side, msg):
         self.gate.robot_status(side, time.monotonic(), motion_possible=msg.motion_possible,

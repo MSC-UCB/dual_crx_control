@@ -74,7 +74,8 @@ def main():
         try:
             launch('dual_mock_robot.py', ['--ros-args', '--params-file', str(params)], source_tool=True)
             launch('interpolation_node', ['--ros-args', '-p', 'input_rate_hz:=50.0',
-                                          '-p', 'require_robot_status:=false', '-p', 'require_limiter:=false'])
+                                          '-p', 'require_robot_status:=false', '-p', 'require_limiter:=false',
+                                          '-p', 'require_controller:=false'])
             motion = launch(executable, [*args, '--output-dir', str(folder), '--ros-args', '--params-file', str(params)])
             if interrupt:
                 deadline = time.monotonic() + 20

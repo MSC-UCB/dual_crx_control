@@ -9,7 +9,7 @@ Joint prefixes are left_ and right_. This tool subscribes to each arm's forward
 position controller commands and publishes joint states plus the latched
 robot_description (the interpolator reads joint limits from it); it has no
 hardware driver or robot_status, so run the interpolator with
-require_robot_status:=false require_limiter:=false.
+require_robot_status:=false require_limiter:=false require_controller:=false.
 Run tools/smoke_motion.py to generate the description and exercise the full mock flow.
 """
 

@@ -134,6 +134,13 @@ def test_interpolation_isolated_endpoints_and_atomic_rejection(nodes, side, meth
     node.description(String(data=single_xml(side)))
     node.feedback(side, feedback)
     node.tick()
+    assert node.state == 'WAIT' and node.reasons == [f'{side} forward_position_controller not active']
+    from controller_manager_msgs.msg import ControllerManagerActivity, NamedLifecycleState
+    from lifecycle_msgs.msg import State
+    node.activity(side, ControllerManagerActivity(controllers=[NamedLifecycleState(
+        name='forward_position_controller', state=State(id=State.PRIMARY_STATE_ACTIVE))]))
+    node.feedback(side, feedback)
+    node.tick()
     assert node.state == 'ACTIVE'
     # Mixed commands are rejected atomically.
     node.target(JointState(name=JOINT_NAMES['left'] + JOINT_NAMES['right'], position=[1.] * 12))
