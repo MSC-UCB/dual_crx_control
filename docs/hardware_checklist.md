@@ -134,6 +134,40 @@ Only when these are what changed, and only with the E-stop at hand:
 - Stream recovery (`auto_recover:=true`): enable and disable the teach pendant,
   reset, and expect the gate to return to `ACTIVE`. See [motion_gate.md](motion_gate.md).
 
+## Starting a launch from a script or agent
+
+`Ctrl+C` in an interactive terminal always works. A launch started **in the
+background from a script, `bash -c '...'`, a `( ... )` subshell or an automation
+tool** is different: a shell without job control starts `&` commands with SIGINT
+(and SIGQUIT) ignored, and every launched node inherits that. `kill -INT <pid>`
+then does nothing, and the FANUC `ros2_control_node`s keep the RMI connection.
+`setsid`, `nohup` or `trap - INT` do not undo it. Sending SIGTERM to `ros2 launch`
+instead stops the launch but left both `ros2_control_node`s running
+(measured 2026-12-11).
+
+Enable job control before the `&`, then stop with SIGINT to the launch PID:
+
+```bash
+set -m                                    # job control: '&' keeps SIGINT
+ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false > launch.log 2>&1 &
+LAUNCH_PID=$!
+# ...
+kill -INT "$LAUNCH_PID"                   # same as Ctrl+C: everything stops (about 1.3 s on hardware)
+```
+
+Where `set -m` is not possible, restore the default handler with a wrapper:
+
+```bash
+python3 -c "import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])" \
+  ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false > launch.log 2>&1 &
+```
+
+To check a running launch: `grep SigIgn /proc/<pid>/status`. SIGINT is ignored
+when the last hex digit is 2, 3, 6, 7, a, b, e or f (for example `0000000000000006`). When looking for leftovers from a
+script, match the process name (`pgrep -a ros2_control_no`; names are cut to 15
+characters), not `pgrep -f <pattern>`, which also matches the calling shell whose
+command line contains the pattern.
+
 ## Afterwards
 
 Stop all launches (`Ctrl+C`) and confirm with `pgrep -af ros2_control_node` that

@@ -731,6 +731,7 @@ There is also a `dual_arm_readonly.launch.py` using the driver's `motion_control
 | RViz cannot open | Check the graphical display environment, or run mock mode with `rviz:=false` |
 | Missing or unloadable `_ruckig` | Check that the native extension built successfully and that the active ROS/Python environment matches the build |
 | Recording directory is not writable | Set `DUAL_CRX_RUNS_DIR`, `--output-dir`, or the recorder's `output_dir` to a writable location |
+| `kill -INT` does not stop a launch started in the background from a script | A background `&` without job control ignores SIGINT; run `set -m` first. See [starting a launch from a script](docs/hardware_checklist.md#starting-a-launch-from-a-script-or-agent) |
 | Missing wrench data | `dual_arm.launch.py` automatically activates `force_torque_sensor_broadcaster` for each arm; check `/crx5ia/{left,right}/force_torque_sensor_broadcaster/wrench` and controller status. Real force data requires `mock:=false`; no `wrench` launch option is needed |
 
 Useful checks:
