@@ -87,15 +87,15 @@ def test_default_world_model_still_has_both_arms(xml):
 
 @pytest.mark.parametrize('side', SIDES)
 def test_keyboard_accepts_single_world_model(nodes, side):
-    keys = iter(['1' if side == 'left' else '2', 'e'])
+    keys = iter([frozenset(), frozenset({'1' if side == 'left' else '2'}), frozenset({'e'})])
     node = nodes(lambda **kwargs: KeyboardControl(lambda: next(keys), **kwargs),
                  robot_description=single_xml(side))
     assert set(node.models) == {side} and not node.model_fault
-    node.quintic_ready, node.method_checked = True, time.monotonic()
+    node.method_ready, node.method_checked = True, time.monotonic()
     node.target_clients[side].available = lambda: True
     node.feedback(side, JointState(name=JOINT_NAMES[side], position=[0.] * 6))
-    node.cycle()
-    node.cycle()
+    for _ in range(3):
+        node.cycle()
     assert node.jog is not None and node.side == side
 
 

@@ -4,12 +4,13 @@ Three ways to move the arms live. Use one at a time, and stop motion scripts fir
 
 ## Keyboard jogging
 
-Needs `method:=quintic` and an interactive terminal.
+Hold-to-move. Needs `method:=ruckig` (the launch default), an X11 desktop terminal
+(not SSH, not Wayland) and python-xlib (`sudo apt install python3-xlib`).
 
 ```bash
 # Terminal 1
 ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=true collision_force_limit:=false method:=quintic input_rate_hz:=100.0
+  mock:=true rviz:=true collision_force_limit:=false method:=ruckig input_rate_hz:=100.0
 
 # Terminal 2 (keep it focused)
 ros2 run dual_crx_control keyboard_control.py
@@ -25,10 +26,17 @@ ros2 run dual_crx_control keyboard_control.py
 | Space | Disarm |
 | `q` / `Ctrl+C` | Exit |
 
-Example: press `1`, `e`, `w` (separately) to move the left TCP 1 mm along +X.
+Example: press `1`, `e`, then hold `w`: the left TCP moves along +X until you release.
 
-- Step is 1 mm by default, at most 5 mm: `--ros-args -p step_m:=0.0005`.
-- Orientation stays as it was when you pressed `e`. Holding a key repeats it.
+- Speed is 33 mm/s by default, at most 0.1 m/s: `--ros-args -p speed_m_s:=0.01`.
+  Two axis keys together move diagonally at the same speed.
+- Key state is read from X11 at 50 Hz, so motion starts on press and stops on release
+  (about 60 ms to rest), with no OS auto-repeat delay. Targets carry joint positions only;
+  Ruckig blends them into continuous motion.
+- Keys act only while the keyboard terminal window has focus; losing focus disarms.
+  Other tabs of the same window count as focused, so use a dedicated window.
+- `e` is ignored while a movement key is held.
+- Orientation stays as it was when you pressed `e`.
 - No move to an initial pose.
 - Space, arm switch and exit do not cancel a target the interpolator already
   accepted.

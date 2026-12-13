@@ -10,8 +10,8 @@ Set with `method:=` and `input_rate_hz:=` on the launch.
 
 | Method | Behaviour | Use for |
 | --- | --- | --- |
-| `ruckig` (default) | Plans to each target state within velocity/acceleration/jerk limits. What the target carries decides the motion ([below](#ruckig-target-states)) | Scripts, teleoperation, analytic trajectories |
-| `quintic` | 5th-order polynomial to each target, ending at rest | Keyboard (required), teleoperation |
+| `ruckig` (default) | Plans to each target state within velocity/acceleration/jerk limits. What the target carries decides the motion ([below](#ruckig-target-states)) | Scripts, keyboard (required, positions only), teleoperation, analytic trajectories |
+| `quintic` | 5th-order polynomial to each target, ending at rest | Teleoperation |
 | `cubic`, `linear` | Simple interpolation over one input period | Comparison only |
 
 Only Ruckig uses target velocities and accelerations; the other methods ignore them.

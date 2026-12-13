@@ -37,7 +37,8 @@ ros2 topic echo /crx5ia/interpolation/state
 | `motion_possible=false`, `e_stopped`, `tp_enabled`, `in_error` | Fix on the pendant, reset, then restart the launch (or `auto_recover:=true`) ([details](safety/safety_overview.md#after-a-stop)) |
 | `contact stop STOP` / `ESCP` | The controller's contact stop fired. Free the arm, reset ([details](safety/fanuc_dcs_contact_stop.md)) |
 | Script waits for joint states | Launch running? Same `ROS_DOMAIN_ID` in both terminals? |
-| Keyboard does not enable | Launch with `method:=quintic`; press the arm key and `e` separately in a focused terminal |
+| Keyboard does not enable | Launch with `method:=ruckig` (default); keep the keyboard terminal window focused; release movement keys before `e` |
+| Keyboard exits with `No module named 'Xlib'` / `DISPLAY is not set` | `sudo apt install python3-xlib`; run it in a terminal on the X11 desktop, not over SSH |
 | Stream ended with `MOTN-606` | Override was changed on the pendant during streaming. Restart the launch |
 | `FAULT`, launch shut down | Arm lagged far behind the command (tracking monitor). Check for collision, payload, or too aggressive motion |
 
