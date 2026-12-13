@@ -70,7 +70,10 @@ the last `--ramp-time` of `--duration`, so it starts and ends at rest.
 - Default amplitude is **20°**. Always set a small `--amplitude-deg` first.
 - `--continuous` runs until `Ctrl+C`.
 - First `Ctrl+C` ramps back to the start; second `Ctrl+C` stops sending at once.
-- `--send-velocity` also sends the sine's exact velocity (used by `ruckig_target_mode:=stream`).
+- `--send-derivatives none|velocity|acceleration` (default `none`): what each target
+  carries besides the position. `acceleration` sends the sine's exact velocity and
+  acceleration, and Ruckig replays it one input period late. `none` comes to rest at
+  every target. Prefer `acceleration` over `velocity` ([why](../reference/interpolation_methods.md#ruckig-target-states)).
 
 **`joint_step.py`**: tests sudden starts and stops on purpose. Steps above 5° need
 `--allow-large-step`. `Ctrl+C` stops sending at once. The report adds per-step

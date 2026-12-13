@@ -164,7 +164,8 @@ def test_ros_mock_both_arms_and_watchdog():
         keyboard = KeyboardControl(read_key, parameter_overrides=[Parameter('robot_description', value=description)])
         nodes.append(keyboard)
         targets = []
-        keyboard.create_subscription(JointState, JOINT_TARGETS_TOPIC, targets.append, 10)
+        from trajectory_msgs.msg import JointTrajectory
+        keyboard.create_subscription(JointTrajectory, JOINT_TARGETS_TOPIC, targets.append, 10)
         for node in nodes:
             executor.add_node(node)
         spin_until(lambda: keyboard.readiness_error() is None and len(keyboard.positions) == 2)
@@ -199,13 +200,13 @@ def test_ros_mock_both_arms_and_watchdog():
                 raise AssertionError(f'No valid jog direction for {side}')
             press(direction)
             spin_until(lambda: len(targets) == count + 1)
-            assert targets[-1].name == JOINT_NAMES[side]
+            assert targets[-1].joint_names == JOINT_NAMES[side]
             goal = keyboard.jog.pose.copy()
             assert np.linalg.norm(goal[:3, 3] - start[:3, 3]) == pytest.approx(.001)
             press(' ')
             assert keyboard.jog is None
             # Disarm stops new targets, not the accepted quintic segment.
-            q_goal = np.array(targets[-1].position)
+            q_goal = np.array(targets[-1].points[0].positions)
             spin_until(lambda: np.max(np.abs(mock.positions[side] - q_goal)) < 1e-7)
             actual = keyboard.models[side].fk(mock.positions[side])
             np.testing.assert_allclose(actual[:3, 3], goal[:3, 3], atol=2e-5)

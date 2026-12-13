@@ -10,6 +10,7 @@ import pytest
 import rclpy
 from rclpy.parameter import Parameter
 from sensor_msgs.msg import JointState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from std_msgs.msg import String
 import xacro
 
@@ -116,6 +117,10 @@ def assert_no_inactive_endpoints(node, side):
     assert not any(f'/crx5ia/{other}/' in client.srv_name for client in node.clients)
 
 
+def trajectory(names, positions):
+    return JointTrajectory(joint_names=names, points=[JointTrajectoryPoint(positions=positions)])
+
+
 @pytest.mark.parametrize('side', SIDES)
 @pytest.mark.parametrize('method', ['linear', 'cubic', 'ruckig', 'quintic'])
 def test_interpolation_isolated_endpoints_and_atomic_rejection(nodes, side, method):
@@ -125,7 +130,7 @@ def test_interpolation_isolated_endpoints_and_atomic_rejection(nodes, side, meth
     assert set(node.arm_publishers) == {side}
     q = np.arange(6) * .01
     target = q + .001
-    message = JointState(name=JOINT_NAMES[side], position=target.tolist())
+    message = trajectory(JOINT_NAMES[side], target.tolist())
     feedback = JointState(name=JOINT_NAMES[side], position=q.tolist(), velocity=[0.] * 6)
     # Before the gate opens, targets are rejected, not cached for later.
     node.target(message)
@@ -143,7 +148,7 @@ def test_interpolation_isolated_endpoints_and_atomic_rejection(nodes, side, meth
     node.tick()
     assert node.state == 'ACTIVE'
     # Mixed commands are rejected atomically.
-    node.target(JointState(name=JOINT_NAMES['left'] + JOINT_NAMES['right'], position=[1.] * 12))
+    node.target(trajectory(JOINT_NAMES['left'] + JOINT_NAMES['right'], [1.] * 12))
     assert not node.publishing()
     node.target(message)
     deadline = time.monotonic() + 2.
@@ -156,7 +161,7 @@ def test_interpolation_isolated_endpoints_and_atomic_rejection(nodes, side, meth
     np.testing.assert_allclose(node.last_q[side], target, atol=1e-10, rtol=0)
     assert set(node.last_q) == {side}
     other = next(s for s in SIDES if s != side)
-    node.target(JointState(name=JOINT_NAMES[other], position=[2.] * 6))
+    node.target(trajectory(JOINT_NAMES[other], [2.] * 6))
     node.feedback(side, feedback)
     node.tick()
     assert set(node.last_q) == {side}

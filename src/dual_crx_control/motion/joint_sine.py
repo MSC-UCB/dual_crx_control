@@ -13,6 +13,8 @@ from dual_crx_control.motion.joint_test import (
     JointTestNode, add_common_arguments, arms_label, check_common_arguments, run)
 from dual_crx_control.motion.profiles import sine_offset, soft_stop_scale
 
+DERIVATIVES = ('none', 'velocity', 'acceleration')
+
 
 class JointSine(JointTestNode):
     label = 'joint_sine'
@@ -30,16 +32,17 @@ class JointSine(JointTestNode):
         value = sine_offset(t, math.radians(a.amplitude_deg), a.period, self.motion_duration(), a.ramp_time)
         return value * soft_stop_scale(t, self.stop_at, a.ramp_time)
 
-    def sends_velocity(self):
-        return self.args.send_velocity
+    def sent_derivatives(self):
+        return DERIVATIVES.index(self.args.send_derivatives)
 
-    def offset_velocity(self, t):
-        # The profile's exact velocity (central difference of offset() with a tiny step),
-        # not a difference of the 1/rate samples: no lag and no arrival jitter.
-        if not self.args.send_velocity:
-            return None
-        h = 1e-5
-        return (self.offset(t + h) - self.offset(t - h)) / (2 * h)
+    def offset_derivative(self, t, order):
+        # The profile's own derivatives (central differences of offset() with a tiny step),
+        # not differences of the 1/rate samples: no lag and no arrival jitter.
+        if order == 1:
+            h = 1e-5
+            return (self.offset(t + h) - self.offset(t - h)) / (2 * h)
+        h = 1e-4
+        return (self.offset(t + h) - 2 * self.offset(t) + self.offset(t - h)) / h**2
 
     def title(self):
         a = self.args
@@ -50,7 +53,8 @@ class JointSine(JointTestNode):
         return [('幅值', f'±{a.amplitude_deg:g}°'), ('周期', f'{a.period:g} s'),
                 ('时长', '连续' if a.continuous else f'{a.duration:g} s（含过渡）'),
                 ('过渡', f'{a.ramp_time:g} s'), ('目标频率', f'{a.rate:g} Hz'),
-                ('目标速度', '随目标发送（解析值）' if a.send_velocity else '不发送（stream 模式由插值器估计）')]
+                ('随目标发送', {'none': '仅位置（每个目标停住）', 'velocity': '位置 + 速度（解析值）',
+                                 'acceleration': '位置 + 速度 + 加速度（解析值）'}[a.send_derivatives])]
 
 
 def parse_args(argv=None):
@@ -64,9 +68,10 @@ def parse_args(argv=None):
     parser.add_argument('--period', type=float, default=4., help='Sine period [s]')
     parser.add_argument('--amplitude-deg', '--amplitude', type=float, default=20., help='Sine amplitude [deg]')
     parser.add_argument('--ramp-time', type=float, default=1., help='Smootherstep amplitude ramp at each end [s]')
-    parser.add_argument('--send-velocity', action='store_true',
-                        help='Send the sine\'s exact velocity with each target (JointState.velocity); '
-                             'used by ruckig_target_mode:=stream instead of its finite-difference estimate')
+    parser.add_argument('--send-derivatives', choices=DERIVATIVES, default='none',
+                        help='What each target carries besides the position: none (Ruckig comes to rest '
+                             'at every target), velocity, or velocity and acceleration (the sine\'s exact '
+                             'values; Ruckig passes through the targets). Only method:=ruckig uses them')
     parser.add_argument('--latency-csv', help='Optional bounded monotonic event trace CSV')
     parser.add_argument('--plot-file', help='Optional selected-joint response plot, in addition to six-joint plots')
     parser.add_argument('--show-plot', action='store_true')

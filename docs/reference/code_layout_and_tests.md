@@ -71,7 +71,7 @@ Launch-level mock tests are opt-in with environment variables:
 | `STREAM_RECOVERY_LAUNCH_TEST=1` | `test_stream_recovery.py`: restart sequence against a mock controller manager |
 | `SINGLE_ARM_ROS_MOCK=1` | `test_single_arm_launch.py`: single-arm chain with a synthetic wrench |
 | `COLLISION_ROS_MOCK=1` | `test_collision_force_launch.py` |
-| `ISSUE2_ROS_MOCK=1` | `test_ruckig_mock_launch.py`: all interpolation methods in mock |
+| `ISSUE2_ROS_MOCK=1` | `test_ruckig_mock_launch.py`: Ruckig (positions only and with velocities) and quintic in mock |
 | `KEYBOARD_ROS_TEST=1` | `test_keyboard.py` |
 | `ADMITTANCE_ROS_MOCK=1` (+ `ADMITTANCE_GUI_TEST=1` with a display) | `test_admittance_hand_guiding.py` |
 

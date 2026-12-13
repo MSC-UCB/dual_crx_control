@@ -441,7 +441,8 @@ def test_bimanual_mock_hand_guiding(tmp_path):
         executor.add_node(node)
         executor.add_node(probe)
         received = []
-        probe.create_subscription(JointState, ad.JOINT_TARGETS_TOPIC,
+        from trajectory_msgs.msg import JointTrajectory
+        probe.create_subscription(JointTrajectory, ad.JOINT_TARGETS_TOPIC,
                                   lambda m: received.append((time.monotonic(), m)), 100)
         publishers = {s: probe.create_publisher(WrenchStamped, f'/collision_test/{s}/wrench', 1)
                       for s in ad.SIDES}
@@ -478,13 +479,13 @@ def test_bimanual_mock_hand_guiding(tmp_path):
                 displacement = a.actual_pose[:3, 3]-start[side][:3, 3]
                 expected = start[side][:3, 2] * (1 if side == 'left' else -1)
                 assert np.dot(displacement, expected)/np.linalg.norm(displacement) > .9
-            assert any(len(m.name) == 12 for _, m in received)
+            assert any(len(m.joint_names) == 12 for _, m in received)
             node.request('left', 'disable')
             wait(lambda: node.arms['left'].state == 'Disabled')
             spin(.05)
             since = len(received)
             spin(.1)
-            assert received[since:] and all(m.name == ad.JOINT_NAMES['right'] for _, m in received[since:])
+            assert received[since:] and all(m.joint_names == ad.JOINT_NAMES['right'] for _, m in received[since:])
             forces['left'][:] = 0.
             # Do not re-enable until the existing interpolator has finished its tail.
             wait(lambda: np.max(np.abs(node.arms['left'].joint_velocity)) < ad.ENABLE_JOINT_SPEED)

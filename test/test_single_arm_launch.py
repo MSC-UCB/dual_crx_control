@@ -23,6 +23,7 @@ from controller_manager_msgs.srv import ListControllers, ListHardwareComponents
 from rcl_interfaces.srv import GetParameters
 from geometry_msgs.msg import WrenchStamped
 from sensor_msgs.msg import JointState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 
@@ -162,11 +163,12 @@ def test_single_mock_full_chain(tmp_path, side, read_only):
             wait(executor, lambda: states and states[-1] == 'ARMED')
             # The interpolator opens its gate on its next tick after ARMED.
             wait(executor, lambda: gate and gate[-1] == 'ACTIVE')
-            target_pub = probe.create_publisher(JointState, JOINT_TARGETS_TOPIC, 1)
+            target_pub = probe.create_publisher(JointTrajectory, JOINT_TARGETS_TOPIC, 1)
             wait(executor, lambda: target_pub.get_subscription_count() > 0)
             goal = np.array(feedback[-1].position)
             goal[0] += .001
-            target_pub.publish(JointState(name=JOINT_NAMES[side], position=goal.tolist()))
+            target_pub.publish(JointTrajectory(joint_names=JOINT_NAMES[side],
+                                               points=[JointTrajectoryPoint(positions=goal.tolist())]))
             wait(executor, lambda: commands and np.allclose(commands[-1].position, goal, atol=1e-9, rtol=0))
             wait(executor, lambda: np.allclose(feedback[-1].position, goal, atol=1e-8, rtol=0))
             assert all(msg.name == JOINT_NAMES[side] for msg in commands)

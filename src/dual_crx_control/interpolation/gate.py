@@ -68,6 +68,24 @@ def check_target_limits(commands, limits, margin=LIMIT_MARGIN_RAD):
                 f'(URDF limits minus {math.degrees(margin):g} deg)')
 
 
+def check_stopping_limits(envelopes, limits, margin=LIMIT_MARGIN_RAD):
+    """Raise ValueError if a target in motion could carry a joint past its limits minus margin.
+
+    envelopes: {side: (lower, upper)} positions the reference covers when no further
+    target arrives after this one (RuckigInterpolation.stopping_envelope()).
+    """
+    for side, (low, high) in envelopes.items():
+        lower, upper = limits[side]
+        low, high = np.asarray(low), np.asarray(high)
+        bad = np.flatnonzero((low < lower + margin) | (high > upper - margin))
+        if bad.size:
+            j = int(bad[0])
+            raise ValueError(
+                f'{side}_J{j + 1} target in motion would reach [{math.degrees(low[j]):.2f}, '
+                f'{math.degrees(high[j]):.2f}] deg if no further target came (timeout, then brake); '
+                f'allowed [{math.degrees(lower[j] + margin):.2f}, {math.degrees(upper[j] - margin):.2f}] deg')
+
+
 def clamp_step(previous, q, max_step):
     """Limit the per-tick output change; return (q_out, clamped)."""
     if previous is None:

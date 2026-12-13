@@ -7,7 +7,7 @@ All topics live under the `/crx5ia` namespace. Joint names are fixed:
 
 ```text
 motion script / teleoperation
-   │  /crx5ia/joint_targets                 (JointState, any rate)
+   │  /crx5ia/joint_targets                 (JointTrajectory, one point, any rate)
    ▼
 interpolation_node                          (500 Hz, motion gate)
    │  /crx5ia/left|right/forward_position_controller/commands
@@ -22,7 +22,7 @@ FANUC driver (Stream Motion)
 
 | Topic | Type | Content |
 | --- | --- | --- |
-| `/crx5ia/joint_targets` | `sensor_msgs/JointState` | Input: one complete arm or both arms |
+| `/crx5ia/joint_targets` | `trajectory_msgs/JointTrajectory` | Input: one point (positions, optional velocities and accelerations), one complete arm or both arms |
 | `/crx5ia/interpolated_joint_commands` | `sensor_msgs/JointState` | 500 Hz interpolated commands |
 | `/crx5ia/left/forward_position_controller/commands` (and `right`) | `std_msgs/Float64MultiArray` | Command to the driver |
 | `/crx5ia/joint_states` | `sensor_msgs/JointState` | Measured joints, both arms |

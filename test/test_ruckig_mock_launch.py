@@ -20,6 +20,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from dual_crx_control.robot.joint_config import (
     INTERPOLATED_COMMANDS_TOPIC, INTERPOLATION_STATE_TOPIC, JOINT_NAMES, JOINT_STATES_TOPIC,
@@ -48,8 +49,8 @@ def wait_until(node, predicate, timeout=20.):
     assert predicate(), 'ROS mock condition timed out'
 
 
-@pytest.mark.parametrize('method,mode', [('ruckig', 'waypoint'), ('ruckig', 'stream'), ('quintic', 'waypoint')])
-def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, mode):
+@pytest.mark.parametrize('method,send_velocity', [('ruckig', False), ('ruckig', True), ('quintic', False)])
+def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, send_velocity):
     environment = dict(os.environ,
                        ROS_DOMAIN_ID=str(DOMAIN),
                        ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
@@ -58,8 +59,7 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, mode):
         process = subprocess.Popen(
             ['ros2', 'launch', 'dual_crx_control', 'dual_arm.launch.py',
              'mock:=true', 'rviz:=false', 'collision_force_limit:=false',
-             f'method:={method}', 'input_rate_hz:=10.0',
-             f'ruckig_target_mode:={mode}'],
+             f'method:={method}', 'input_rate_hz:=10.0'],
             env=environment, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True)
     rclpy.init(domain_id=DOMAIN)
@@ -67,7 +67,7 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, mode):
     feedback = []
     arm_feedback = {side: [] for side in SIDES}
     commands = []
-    targets = node.create_publisher(JointState, JOINT_TARGETS_TOPIC, 1)
+    targets = node.create_publisher(JointTrajectory, JOINT_TARGETS_TOPIC, 1)
     node.create_subscription(JointState, JOINT_STATES_TOPIC, feedback.append, 10)
     for side in SIDES:
         node.create_subscription(JointState, arm_topic(side, 'joint_states'),
@@ -104,9 +104,12 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, mode):
                 target = {side: q.copy() for side, q in start.items()}
                 for side in SIDES:
                     target[side][0] += k * 1e-4
-                targets.publish(JointState(
-                    name=sum((JOINT_NAMES[side] for side in SIDES), []),
-                    position=np.concatenate([target[side] for side in SIDES]).tolist()))
+                point = JointTrajectoryPoint(
+                    positions=np.concatenate([target[side] for side in SIDES]).tolist())
+                if send_velocity:   # 1e-4 rad per 0.1 s on J1 of each arm
+                    point.velocities = [1e-3 if i % 6 == 0 else 0. for i in range(12)]
+                targets.publish(JointTrajectory(
+                    joint_names=sum((JOINT_NAMES[side] for side in SIDES), []), points=[point]))
                 target_values.append(target)
                 next_publish += .1
             rclpy.spin_once(node, timeout_sec=.002)
@@ -121,12 +124,19 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, mode):
         observed_hz = (len(stamps) - 1) / (stamps[-1] - stamps[0])
         assert 350. < observed_hz < 650., observed_hz
         expected = np.concatenate([target_values[-1][side] for side in SIDES])
-        np.testing.assert_allclose(positions[-1], expected, atol=1e-9, rtol=0.)
-        # Keep the observed plateau count as a smoke metric. The deterministic
-        # offline harness owns the exact move-hold measurement; ROS scheduling
-        # and controller startup add timing jitter here.
         velocity = np.diff(positions[:, 0]) / np.diff(stamps)
-        assert np.count_nonzero(np.abs(velocity) < 1e-8) >= 1
+        if send_velocity:
+            # Passed the last target in motion, then braked to rest after the timeout.
+            np.testing.assert_allclose(positions[-1], positions[-2], atol=1e-12, rtol=0.)
+            assert np.all(positions[-1][::6] > expected[::6])
+            # At most v x timeout (3 input periods = 0.3 s) past it, plus a tiny brake.
+            assert np.all(positions[-1][::6] < expected[::6] + 1e-3 * .3 + 1e-5)
+        else:
+            np.testing.assert_allclose(positions[-1], expected, atol=1e-9, rtol=0.)
+            # Keep the observed plateau count as a smoke metric. The deterministic
+            # offline harness owns the exact move-hold measurement; ROS scheduling
+            # and controller startup add timing jitter here.
+            assert np.count_nonzero(np.abs(velocity) < 1e-8) >= 1
     finally:
         node.destroy_node()
         rclpy.shutdown()

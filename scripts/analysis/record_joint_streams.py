@@ -11,6 +11,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
+from trajectory_msgs.msg import JointTrajectory
 
 from dual_crx_control.robot.joint_config import (
     INTERPOLATED_COMMANDS_TOPIC, JOINT_NAMES, JOINT_TARGETS_TOPIC, SIDES,
@@ -26,14 +27,22 @@ class JointStreamRecorder(Node):
         # '' = runs/ in the package (see dual_crx_control.runs).
         output_dir = self.declare_parameter('output_dir', '').value
         self.recording = JointRecording(output_dir, target_source='target', label='record_joint_streams')
-        for topic, source in ((JOINT_TARGETS_TOPIC, 'target'),
-                              (INTERPOLATED_COMMANDS_TOPIC, 'interpolated')):
-            self.create_subscription(JointState, topic, partial(self.receive, source, SIDES), 1000)
+        # Targets are one-point JointTrajectory messages; only their positions are recorded.
+        self.create_subscription(JointTrajectory, JOINT_TARGETS_TOPIC, self.receive_target, 1000)
+        self.create_subscription(JointState, INTERPOLATED_COMMANDS_TOPIC,
+                                 partial(self.receive, 'interpolated', SIDES), 1000)
         for arm in SIDES:
             self.create_subscription(JointState, arm_topic(arm, 'joint_states'),
                                      partial(self.receive, 'feedback', (arm,)), qos_profile_sensor_data)
         self.create_timer(1., self.recording.flush, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info(f'Recording generic joint streams to {self.recording.csv_path}')
+
+    def receive_target(self, message):
+        if len(message.points) != 1:
+            self.get_logger().warning('Skipping malformed target sample.', throttle_duration_sec=2.)
+            return
+        self.receive('target', SIDES, JointState(name=list(message.joint_names),
+                                                 position=list(message.points[0].positions)))
 
     def receive(self, source, arms, message):
         received_at = time.monotonic()

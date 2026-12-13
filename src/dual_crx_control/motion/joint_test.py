@@ -43,7 +43,7 @@ from dual_crx_control.robot.joint_config import (
 
 INTERPOLATION_NODE = f'{TOPIC_NAMESPACE}/joint_interpolation'
 LIMITER_NODE = f'{TOPIC_NAMESPACE}/collision_force_limiter'
-INTERPOLATION_PARAMETERS = ('method', 'ruckig_target_mode', 'input_rate_hz',
+INTERPOLATION_PARAMETERS = ('method', 'input_rate_hz', 'ruckig_target_timeout',
                             'acceleration_limit_fraction', 'jerk_limit_fraction')
 ARM_NAMES = {'left': '左臂', 'right': '右臂'}
 
@@ -234,13 +234,13 @@ class JointTestNode(Node):
             q[self.args.joint - 1] += offset
         return commands
 
-    def sends_velocity(self):
-        """True when targets carry the profile's own velocity (JointState.velocity)."""
-        return False
+    def sent_derivatives(self):
+        """Derivatives sent with each target: 0 positions only, 1 + velocity, 2 + acceleration."""
+        return 0
 
-    def offset_velocity(self, t):
-        """Joint velocity [rad/s] of offset() at t, or None to send positions only."""
-        return None
+    def offset_derivative(self, t, order):
+        """Derivative `order` (1: rad/s, 2: rad/s²) of offset() at t; only used when sent."""
+        raise NotImplementedError
 
     def title(self):
         return self.label
@@ -377,21 +377,18 @@ class JointTestNode(Node):
         commands = self.commands_at(t, end)
         if commands is None:
             return
-        speed = self.offset_velocity(t) if t < end else (0. if self.sends_velocity() else None)
-        velocities = None
-        if speed is not None:
-            velocities = {side: np.zeros(6) for side in commands}
-            for v in velocities.values():
-                v[self.args.joint - 1] = speed
+        derivatives = []
+        for order in range(1, self.sent_derivatives() + 1):
+            value = self.offset_derivative(t, order) if t < end else 0.
+            derivatives.append({side: np.zeros(6) for side in commands})
+            for x in derivatives[-1].values():
+                x[self.args.joint - 1] = value
         now = time.monotonic()
         if self.events:
             for side, q in commands.items():
                 self.events.add(side, 'generated', q, received_at=now)
                 self.events.add(side, 'target', q, received_at=now)
-        if velocities is None:
-            self.client.publish(commands)
-        else:
-            self.client.publish(commands, velocities=velocities)
+        self.client.publish(commands, *derivatives)
         returned_at = time.monotonic()
         for side, q in commands.items():
             self.recording.add(now, side, 'target', q)

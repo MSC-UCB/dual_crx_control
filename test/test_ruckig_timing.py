@@ -1,11 +1,12 @@
-"""Current waypoint contract and meaningful checks on the measurement itself."""
+"""Ruckig target-state contract (q, optional v and a) and checks on the measurement itself."""
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from dual_crx_control.interpolation.ruckig import (
-    RuckigInterpolation, MAX_VELOCITY, MAX_ACCELERATION, MAX_JERK, planning_limits)
+    RuckigInterpolation, MAX_VELOCITY, MAX_ACCELERATION, MAX_JERK, feasible_target_state, planning_limits)
+from dual_crx_control.motion.profiles import sine_offset
 from ruckig_timing import Case, DT, limits, schedule, simulate, summarize
 
 
@@ -54,78 +55,6 @@ def test_wrapper_one_shot_holds_and_does_not_reset_to_feedback():
         output = wrapper.step()
         for side in initial:
             np.testing.assert_allclose(output[side], target[side], atol=1e-12, rtol=0)
-
-
-def test_stream_mode_preserves_motion_between_reference_samples_and_times_out_to_hold():
-    period = .1
-    generator = RuckigInterpolation(
-        DT, mode='stream', input_period=period, target_timeout=2.5 * period)
-    initial = {'left': np.zeros(6)}
-    velocity = {'left': np.zeros(6)}
-    samples = []
-    for tick in range(500):
-        timestamp = tick * DT
-        if tick % 50 == 0 and tick < 350:
-            target = np.zeros(6)
-            target[0] = (tick // 50 + 1) * 1e-4
-            generator.target({'left': target}, initial, velocity, timestamp=timestamp)
-        samples.append(generator.step(timestamp=timestamp)['left'][0])
-        assert np.isfinite(samples[-1])
-        assert np.all(np.abs(generator.velocity['left']) <= np.array(MAX_VELOCITY) + 1e-9)
-        assert np.all(np.abs(generator.acceleration['left']) <= np.array(MAX_ACCELERATION) + 1e-8)
-    differences = np.diff(samples) / DT
-    # The first waypoint starts from rest. Subsequent 100 ms stream windows
-    # remain active instead of repeating a rest-to-rest plateau.
-    assert all(np.count_nonzero(np.abs(differences[start:start+50]) < 1e-8) == 0
-               for start in (50, 100, 150, 200, 250, 300))
-    np.testing.assert_allclose(samples[-1], 7e-4, atol=1e-10)
-    assert np.count_nonzero(np.abs(differences[350:]) < 1e-8) > 30
-
-
-@pytest.mark.parametrize('rate', [50., 100.])
-def test_stream_mode_tracks_a_sine_despite_arrival_jitter(rate):
-    """Targets published on a fixed timer arrive 0-2 ms late (500 Hz executor).
-
-    Dividing by raw arrival times gave ~3.5 deg deviation and 46 deg/s peaks for
-    this 26 deg/s sine at 100 Hz (hardware: 200 ms lag); whole input periods do not.
-    """
-    rng = np.random.default_rng(0)
-    amplitude, period = np.radians(5), 1.2
-    published = np.arange(int(3.6 * rate)) / rate
-    arrival = np.maximum.accumulate(published + rng.uniform(0, .002, published.size))
-    reference = amplitude * np.sin(2 * np.pi * published / period) * np.clip(published / .6, 0, 1)
-    generator = RuckigInterpolation(DT, mode='stream', input_period=1 / rate, target_timeout=2 / rate)
-    zero = {'left': np.zeros(6)}
-    times, samples, k = [], [], 0
-    for tick in range(1, int(published[-1] / DT)):
-        now = tick * DT
-        while k < published.size and arrival[k] <= now:
-            target = np.zeros(6)
-            target[0] = reference[k]
-            generator.target({'left': target}, zero, zero, timestamp=arrival[k])
-            k += 1
-        times.append(now)
-        samples.append(generator.step(timestamp=now)['left'][0])
-    times, samples = np.array(times), np.array(samples)
-    steady = times > 1.
-    lag = min(np.arange(0, .2, .002), key=lambda d: np.mean(
-        (np.interp(times[steady] - d, published, reference) - samples[steady]) ** 2))
-    deviation = samples[steady] - np.interp(times[steady] - lag, published, reference)
-    speed = np.abs(np.gradient(samples, times))[steady]
-    assert lag < .08
-    assert np.degrees(np.abs(deviation).max()) < .6
-    assert speed.max() < 1.15 * amplitude * 2 * np.pi / period
-
-
-def test_stream_mode_rejects_invalid_configuration_and_timestamp():
-    with pytest.raises(ValueError):
-        RuckigInterpolation(DT, mode='stream')
-    with pytest.raises(ValueError):
-        RuckigInterpolation(DT, mode='invalid', input_period=.1)
-    generator = RuckigInterpolation(DT, mode='stream', input_period=.1)
-    with pytest.raises(ValueError):
-        generator.target({'left': np.zeros(6)}, {'left': np.zeros(6)},
-                         {'left': np.zeros(6)}, timestamp=float('nan'))
 
 
 def test_measurement_separates_first_crossing_from_settle_and_final_hold():
@@ -181,12 +110,10 @@ def _arrival(planner, q, retarget_every=None, horizon=2.):
     raise AssertionError('did not arrive')
 
 
-@pytest.mark.parametrize('mode', ['waypoint', 'stream'])
-def test_minimum_duration_keeps_small_moves_from_arriving_early(mode):
+def test_minimum_duration_keeps_small_moves_from_arriving_early():
     q = np.zeros(6); q[0] = 1e-6  # Ruckig alone would arrive in a few ms
-    kwargs = dict(mode=mode, input_period=.02) if mode == 'stream' else dict(mode=mode)
-    assert _arrival(RuckigInterpolation(DT, **kwargs), q) < .012
-    arrival = _arrival(RuckigInterpolation(DT, minimum_duration=.02, **kwargs), q)
+    assert _arrival(RuckigInterpolation(DT), q) < .012
+    arrival = _arrival(RuckigInterpolation(DT, minimum_duration=.02), q)
     assert .02 - 1e-9 <= arrival <= .02 + 2 * DT
 
 
@@ -201,33 +128,6 @@ def test_resending_the_same_target_does_not_restart_the_minimum_duration():
     once = _arrival(RuckigInterpolation(DT, minimum_duration=.05), q)
     resent = _arrival(RuckigInterpolation(DT, minimum_duration=.05), q, retarget_every=.01)
     assert resent == pytest.approx(once, abs=1e-9)
-
-
-def test_stop_and_stream_timeout_ignore_the_minimum_duration():
-    zero = {'left': np.zeros(6)}
-    q = np.zeros(6); q[0] = 1e-3
-    planner = RuckigInterpolation(DT, minimum_duration=1.)
-    planner.target({'left': q}, zero, zero)
-    for _ in range(10):
-        planner.step()
-    planner.stop()
-    steps = 0
-    while not planner.finished():
-        planner.step(); steps += 1
-        assert steps * DT < .2, 'stop must not wait for the minimum duration'
-
-    stream = RuckigInterpolation(DT, mode='stream', input_period=.01, target_timeout=.02,
-                                 minimum_duration=1.)
-    t = 0.
-    for k in range(3):
-        q = np.zeros(6); q[0] = 1e-3 * k
-        stream.target({'left': q}, zero, zero, timestamp=t)
-        for _ in range(5):
-            t += DT; stream.step(timestamp=t)
-    start = t
-    while not stream.finished():
-        t += DT; stream.step(timestamp=t)
-        assert t - start < .3, 'the timeout hold must not wait for the minimum duration'
 
 
 def test_limits_argument_lowers_the_acceleration_bound():
@@ -267,16 +167,14 @@ def test_split_limits_bound_acceleration_and_jerk_separately():
     assert peak_j < MAX_JERK[0]
 
 
-@pytest.mark.parametrize('mode', ['waypoint', 'stream'])
-def test_resting_output_equals_the_target_exactly(mode):
+def test_resting_output_equals_the_target_exactly():
     # Arbitrary start/target bits: planning relative to the start pose and rounding
     # the displacement to 1e-12 leaves the raw output off by ~1e-13..1e-12 rad.
     rng = np.random.default_rng(1)
     start = rng.uniform(-3, 3, 6)
     zero = {'left': start}
     q = start + rng.uniform(-.02, .02, 6)
-    kwargs = dict(mode=mode, input_period=.01, minimum_duration=.01) if mode == 'stream' else dict(mode=mode)
-    planner = RuckigInterpolation(DT, **kwargs)
+    planner = RuckigInterpolation(DT, minimum_duration=.01)
     planner.target({'left': q}, zero, {'left': np.zeros(6)}, timestamp=0.)
     t = 0.
     while not planner.finished():
@@ -286,72 +184,326 @@ def test_resting_output_equals_the_target_exactly(mode):
     assert np.array_equal(out, q)
 
 
-def _stream_sine_lag(send_velocity, rate=100, jerk_fraction=1.):
-    """Lag [s] and peak deviation [rad] of the stream-mode output behind a 5 deg / 1.2 s sine."""
-    from dual_crx_control.interpolation.ruckig import planning_limits
-    amplitude, period = np.radians(5), 1.2
-    w = 2 * np.pi / period
-    published = np.arange(int(3.6 * rate)) / rate
-    ramp = np.clip(published / .6, 0, 1)
-    reference = amplitude * np.sin(w * published) * ramp
-    speed = amplitude * (w * np.cos(w * published) * ramp + np.sin(w * published) * (published < .6) / .6)
-    generator = RuckigInterpolation(DT, mode='stream', input_period=1 / rate, target_timeout=2 / rate,
-                                    limits=planning_limits(jerk_fraction=jerk_fraction))
-    zero = {'left': np.zeros(6)}
+# ----- targets in motion (velocity / acceleration given) ---------------------
+
+def _left(x):
+    return {'left': np.asarray(x, dtype=float)}
+
+
+def _joint1(value):
+    x = np.zeros(6)
+    x[0] = value
+    return x
+
+
+def _sine_tracking(order, rate, jerk_fraction=1 / 3, jitter=0., amplitude_deg=5., period=1.2):
+    """(lag [s], peak deviation [rad] after removing the lag) of J1 behind an enveloped sine.
+
+    order 0 sends positions, 1 adds the exact velocity, 2 the exact acceleration.
+    Targets are published every 1/rate s and arrive up to `jitter` s late.
+    """
+    duration, ramp = 4., 1.
+    f = lambda t: sine_offset(t, np.radians(amplitude_deg), period, duration, ramp)
+    published = np.arange(int(duration * rate)) / rate
+    arrival = np.maximum.accumulate(published + np.random.default_rng(0).uniform(0, jitter, published.size))
+    planner = RuckigInterpolation(DT, target_timeout=2 / rate, minimum_duration=1 / rate,
+                                  limits=planning_limits(jerk_fraction=jerk_fraction))
+    zero = _left(np.zeros(6))
     times, samples, k = [], [], 0
-    for tick in range(1, int(published[-1] / DT)):
+    for tick in range(1, int(duration / DT)):
         now = tick * DT
-        while k < published.size and published[k] <= now:
-            target, velocity = np.zeros(6), np.zeros(6)
-            target[0], velocity[0] = reference[k], speed[k]
-            generator.target({'left': target}, zero, zero, timestamp=published[k],
-                             target_velocities={'left': velocity} if send_velocity else None)
+        while k < published.size and arrival[k] <= now:
+            t = published[k]
+            v = (f(t + 1e-5) - f(t - 1e-5)) / 2e-5
+            a = (f(t + 1e-4) - 2 * f(t) + f(t - 1e-4)) / 1e-8
+            planner.target(_left(_joint1(f(t))), zero, zero, timestamp=arrival[k],
+                           target_velocities=_left(_joint1(v)) if order >= 1 else None,
+                           target_accelerations=_left(_joint1(a)) if order >= 2 else None)
             k += 1
         times.append(now)
-        samples.append(generator.step(timestamp=now)['left'][0])
+        samples.append(planner.step(timestamp=now)['left'][0])
     times, samples = np.array(times), np.array(samples)
-    steady = times > 1.
+    reference = np.array([f(t) for t in times])
     lag = min(np.arange(0, .2, .001), key=lambda d: np.mean(
-        (np.interp(times[steady] - d, published, reference) - samples[steady]) ** 2))
-    deviation = samples[steady] - np.interp(times[steady] - lag, published, reference)
+        (np.array([f(t - d) for t in times]) - samples) ** 2))
+    deviation = samples - np.array([f(t - lag) for t in times])
+    assert np.isfinite(reference).all()
     return lag, np.abs(deviation).max()
 
 
-def test_stream_mode_uses_given_target_velocities():
-    # Full jerk: the exact velocity removes the half-period lag of the difference estimate.
-    estimated, given = _stream_sine_lag(False), _stream_sine_lag(True)
-    assert given[0] < estimated[0] and given[0] < .02 and np.degrees(given[1]) < .15
-    # Jerk 1/3: the zero target acceleration at every target dominates; both are ~50 ms.
-    estimated, given = _stream_sine_lag(False, jerk_fraction=1 / 3), _stream_sine_lag(True, jerk_fraction=1 / 3)
-    assert abs(given[0] - estimated[0]) < .005 and given[0] < .06
+@pytest.mark.parametrize('rate', [50., 100.])
+@pytest.mark.parametrize('jerk_fraction', [1., 1 / 3])
+def test_each_given_derivative_reduces_sine_lag(rate, jerk_fraction):
+    """With q+v+a of a smooth profile the reference replays it one input period late.
+
+    Positions only stop at every target. With velocities the reference joins each target's
+    straight-line trajectory on time, so the lag is gone but the zero target acceleration
+    leaves a deviation; with accelerations as well the replay is exact.
+    """
+    (lag0, _), (lag1, deviation1), (lag2, deviation2) = (
+        _sine_tracking(order, rate, jerk_fraction) for order in (0, 1, 2))
+    assert lag2 == pytest.approx(1 / rate, abs=1e-3)
+    assert lag1 <= 1 / rate + 1e-3 < lag0
+    assert np.degrees(deviation2) < .001 and deviation2 < deviation1
+    # Arrival jitter (no send stamps) shifts each target's time base by up to 2 ms.
+    full_lag, full_deviation = _sine_tracking(2, rate, jerk_fraction, jitter=.002)
+    assert full_lag <= 1 / rate + .002
+    assert np.degrees(full_deviation) < .05
 
 
-def test_waypoint_mode_ignores_target_velocities_and_bad_velocities_are_rejected():
-    zero = {'left': np.zeros(6)}
-    target = np.zeros(6)
-    target[0] = .01
+def test_targets_in_motion_pass_through_then_brake_without_returning():
+    rate, speed = 50., .05
+    planner = RuckigInterpolation(DT, target_timeout=2 / rate, minimum_duration=1 / rate)
+    zero = _left(np.zeros(6))
+    t, last, samples = 0., None, []
+    for k in range(25):
+        last = _joint1(speed * k / rate)
+        planner.target(_left(last), zero, zero, timestamp=k / rate, target_velocities=_left(_joint1(speed)))
+        for _ in range(int(round(1 / rate / DT))):
+            t += DT
+            samples.append((planner.step(timestamp=t)['left'][0], planner.velocity['left'][0]))
+    streaming = np.array(samples)
+    # The first target asks for speed at the start pose (a jump from rest); once that has
+    # settled the reference moves at the target speed and never stops between targets.
+    assert np.all(streaming[len(streaming) // 2:, 1] > .9 * speed)
+    np.testing.assert_allclose(streaming[-len(streaming) // 4:, 1], speed, atol=1e-9)
+    lower, upper = planner.stopping_envelope(last, _joint1(speed), np.zeros(6))
+    braking = []
+    while not planner.finished():
+        t += DT
+        braking.append((planner.step(timestamp=t)['left'][0], planner.velocity['left'][0]))
+        assert t < 5.
+    braking = np.array(braking)
+    assert np.all(braking[:, 1] >= -1e-12), 'the brake must not reverse'
+    assert np.all(np.diff(braking[braking[:, 1] < .99 * speed, 1]) <= 1e-12)
+    assert braking[-1, 0] > last[0], 'the brake must not return to the last target'
+    assert braking[:, 0].max() <= upper[0] + 1e-9
+
+
+def test_stop_brakes_from_motion_without_reversing_and_ignores_the_minimum_duration():
+    zero = _left(np.zeros(6))
+    planner = RuckigInterpolation(DT, minimum_duration=1.)
+    planner.target(_left(_joint1(.5)), zero, zero)
+    for _ in range(300):
+        planner.step()
+    assert planner.velocity['left'][0] > .05
+    stopped_at = planner.positions['left'][0]
+    planner.stop()
+    v, steps = [], 0
+    while not planner.finished():
+        planner.step(); steps += 1
+        v.append(planner.velocity['left'][0])
+        assert steps * DT < .5, 'stop must not wait for the minimum duration'
+    assert min(v) >= -1e-12 and planner.positions['left'][0] > stopped_at
+
+
+def test_brake_on_timeout_ignores_the_minimum_duration():
+    zero = _left(np.zeros(6))
+    planner = RuckigInterpolation(DT, target_timeout=.02, minimum_duration=1.)
+    t = 0.
+    for k in range(3):
+        planner.target(_left(_joint1(1e-3 * k)), zero, zero, timestamp=t, target_velocities=_left(_joint1(.1)))
+        for _ in range(5):
+            t += DT; planner.step(timestamp=t)
+    start = t
+    while not planner.finished():
+        t += DT; planner.step(timestamp=t)
+        assert t - start < .3, 'the timeout brake must not wait for the minimum duration'
+
+
+def test_zero_derivatives_plan_like_positions_only_and_need_no_timeout():
+    zero = _left(np.zeros(6))
     runs = []
-    for velocities in (None, {'left': np.full(6, .5)}):
-        generator = RuckigInterpolation(DT, mode='waypoint')
-        generator.target({'left': target}, zero, zero, timestamp=0., target_velocities=velocities)
-        runs.append([generator.step(timestamp=i * DT)['left'][0] for i in range(1, 50)])
+    for derivatives in ({}, {'target_velocities': zero, 'target_accelerations': zero}):
+        planner = RuckigInterpolation(DT)
+        planner.target(_left(_joint1(.01)), zero, zero, timestamp=0., **derivatives)
+        runs.append([planner.step(timestamp=i * DT)['left'][0] for i in range(1, 50)])
     assert runs[0] == runs[1]
-    generator = RuckigInterpolation(DT, mode='stream', input_period=.01)
-    with pytest.raises(ValueError):
-        generator.target({'left': target}, zero, zero, timestamp=0., target_velocities={'left': np.full(6, np.nan)})
 
 
-def test_target_message_velocities_are_optional_and_validated():
-    from sensor_msgs.msg import JointState
-    from dual_crx_control.interpolation.node import joint_target_velocities, joint_targets
-    from dual_crx_control.robot.joint_config import JOINT_NAMES
-    names = JOINT_NAMES['left']
-    message = JointState(name=names, position=[0.] * 6)
-    assert joint_target_velocities(message) is None
-    message.velocity = [.1, 0., 0., 0., 0., -.2]
-    assert set(joint_targets(message)) == {'left'}
-    assert joint_target_velocities(message)['left'].tolist() == [.1, 0., 0., 0., 0., -.2]
-    for bad in ([.1] * 5, [float('nan')] * 6):
-        message.velocity = bad
+def test_invalid_target_states_are_rejected_without_planning():
+    zero = _left(np.zeros(6))
+    q = _left(_joint1(.01))
+    planner = RuckigInterpolation(DT, target_timeout=.04)
+    for kwargs in (dict(target_accelerations=zero),                          # a without v
+                   dict(target_velocities=_left(np.full(6, np.nan))),
+                   dict(target_velocities=_left(np.zeros(5))),
+                   dict(target_velocities={'right': np.zeros(6)}),            # misses the targeted arm
+                   dict(timestamp=float('nan'))):
         with pytest.raises(ValueError):
-            joint_target_velocities(message)
+            planner.target(q, zero, zero, **kwargs)
+    assert not planner.active
+    with pytest.raises(ValueError, match='timeout'):
+        RuckigInterpolation(DT).target(q, zero, zero, target_velocities=_left(_joint1(.1)))
+
+
+@pytest.mark.parametrize('jerk_fraction', [1., 1 / 3])
+def test_projected_target_states_are_accepted_by_ruckig(jerk_fraction):
+    limits = planning_limits(jerk_fraction=jerk_fraction)
+    vmax, amax, jmax = (np.asarray(x) for x in limits)
+    rng = np.random.default_rng(2)
+    planner = RuckigInterpolation(DT, target_timeout=.04, limits=limits)
+    zero = _left(np.zeros(6))
+    for _ in range(200):
+        v_given = rng.uniform(-1.5, 1.5, 6) * vmax
+        a_given = rng.uniform(-1.5, 1.5, 6) * amax
+        v, a = feasible_target_state(v_given, a_given, *limits)
+        # Leaving or arriving, a reaches zero without exceeding the velocity limit.
+        assert np.all(np.abs(v) + a**2 / (2 * jmax) <= vmax)
+        assert np.all(np.abs(a) <= amax) and np.all(np.abs(a) <= np.abs(a_given))
+        keep = np.abs(v_given) < vmax * (1 - 1e-6)
+        np.testing.assert_array_equal(v[keep], v_given[keep])           # velocity is kept when valid
+        prepared = planner.target(_left(rng.uniform(-.1, .1, 6)), zero, zero, timestamp=0.,
+                                  target_velocities=_left(v_given), target_accelerations=_left(a_given))
+        assert prepared['left'][3], 'out-of-range states are reported'
+        for _ in range(3):
+            assert np.isfinite(planner.step(timestamp=0.)['left']).all()
+
+
+def test_feasible_states_pass_unchanged():
+    limits = planning_limits()
+    v = np.array([.1, -.2, .3, 0., .5, -.5])
+    a = np.array([1., -1., 0., 2., -2., .5])
+    v_out, a_out = feasible_target_state(v, a, *limits)
+    np.testing.assert_array_equal(v_out, v)
+    np.testing.assert_array_equal(a_out, a)
+    prepared = RuckigInterpolation(DT).prepare(_left(np.zeros(6)), _left(v), _left(a))
+    assert prepared['left'][3] == []
+
+
+def test_target_message_is_one_trajectory_point_with_optional_derivatives():
+    from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+    from dual_crx_control.interpolation.node import joint_target_state
+    from dual_crx_control.robot.joint_config import JOINT_NAMES
+
+    def message(**point):
+        return JointTrajectory(joint_names=JOINT_NAMES['left'], points=[JointTrajectoryPoint(**point)])
+
+    q = [0.] * 6
+    positions, velocities, accelerations = joint_target_state(message(positions=q))
+    assert set(positions) == {'left'} and velocities is None and accelerations is None
+    _, velocities, accelerations = joint_target_state(message(positions=q, velocities=[.1, 0., 0., 0., 0., -.2]))
+    assert velocities['left'].tolist() == [.1, 0., 0., 0., 0., -.2] and accelerations is None
+    _, _, accelerations = joint_target_state(message(positions=q, velocities=q, accelerations=[1.] * 6))
+    assert accelerations['left'].tolist() == [1.] * 6
+    for bad in (message(positions=q, accelerations=q),                 # a without v
+                message(positions=q, velocities=[.1] * 5),
+                message(positions=q, velocities=[float('nan')] * 6),
+                message(positions=q, effort=q),
+                message(positions=[0.] * 5),
+                JointTrajectory(joint_names=JOINT_NAMES['left'],
+                                points=[JointTrajectoryPoint(positions=q)] * 2),
+                JointTrajectory(joint_names=JOINT_NAMES['left'])):
+        with pytest.raises(ValueError):
+            joint_target_state(bad)
+
+
+def _jittered_sine_acceleration(use_stamps, latency_max, tick_phase=.0007, rate=100.):
+    """Peak / RMS commanded acceleration [rad/s²] for a q+v+a sine whose targets are sent on a
+    slightly irregular timer and arrive with random latency, planned on a 2 ms tick grid."""
+    rng = np.random.default_rng(3)
+    period = 1 / rate
+    sent = np.cumsum(np.full(400, period) + rng.uniform(-.0005, .0005, 400))
+    arrival = np.maximum.accumulate(sent + rng.uniform(0, latency_max, sent.size))
+    f = lambda t: sine_offset(t, np.radians(5), 4., 4., 1.)
+    planner = RuckigInterpolation(DT, target_timeout=3 * period, minimum_duration=period)
+    zero = _left(np.zeros(6))
+    out, k, tick = [], 0, sent[0] + tick_phase
+    while tick < arrival[-1] + .1:
+        while k < sent.size and arrival[k] <= tick:
+            s = sent[k] - sent[0]
+            v = (f(s + 1e-5) - f(s - 1e-5)) / 2e-5
+            a = (f(s + 1e-4) - 2 * f(s) + f(s - 1e-4)) / 1e-8
+            planner.target(_left(_joint1(f(s))), zero, zero, timestamp=tick,
+                           target_velocities=_left(_joint1(v)), target_accelerations=_left(_joint1(a)),
+                           due=sent[k] + period + .004 if use_stamps else None)
+            k += 1
+        if planner.active:
+            out.append(planner.step(timestamp=tick)['left'][0])
+        tick += DT
+    acceleration = np.diff(out, 2) / DT**2
+    return np.abs(acceleration).max(), np.sqrt(np.mean(acceleration**2))
+
+
+def test_send_time_due_removes_the_arrival_jitter_ripple():
+    """Hardware 2026-12-13: q+v+a targets timed from their arrival reached 148 deg/s² on a
+    sine whose own acceleration peaks near 40 deg/s²; timed from the send time they do not.
+
+    This profile peaks at 36 deg/s². Timed from the send time the reference replays it
+    (micro-corrections of ~1e-6 rad, shaped by full-jerk pulses, keep the command near 60)
+    whatever the latency; timed from the arrival, sub-millisecond send jitter alone shifts
+    each target's time base and gives more than twice that.
+    """
+    for latency in (0., .002, .004):
+        arrival_peak, _ = _jittered_sine_acceleration(False, latency)
+        stamped_peak, _ = _jittered_sine_acceleration(True, latency)
+        assert stamped_peak < np.radians(70)
+        assert arrival_peak > 2 * stamped_peak
+
+
+def test_multi_joint_velocity_stream_is_not_stretched():
+    """q+v sines on several joints with different phases track one period late.
+
+    One time-synchronized plan per target would have to give every joint the same duration,
+    and for targets in motion some joints then fall into a gap of feasible durations and are
+    stretched to ~0.2 s. Joined per joint, every joint replays its own sine.
+    """
+    rate, period = 100., 1.2
+    planner = RuckigInterpolation(DT, target_timeout=3 / rate, minimum_duration=1 / rate)
+    zero = _left(np.zeros(6))
+    amplitude = np.radians([5., 3., 4., 6., 2., 5.])
+    phase = np.array([0., .7, 1.9, 2.8, 4., 5.1])
+    w = 2 * np.pi / period
+    f = lambda t: amplitude * (np.sin(w * t + phase) - np.sin(phase)) * min(1., t)
+    df = lambda t: (f(t + 1e-6) - f(t - 1e-6)) / 2e-6
+    out, k = [], 0
+    for tick in range(1, int(3 / DT)):
+        now = tick * DT
+        if k / rate <= now:
+            planner.target(_left(f(k / rate)), zero, zero, timestamp=k / rate,
+                           target_velocities=_left(df(k / rate)))
+            k += 1
+        out.append((now, planner.step(timestamp=now)['left']))
+    deviation = max(np.abs(q - f(t - 1 / rate)).max() for t, q in out if t > 1.5)
+    assert np.degrees(deviation) < .05
+
+
+def test_target_in_motion_does_not_restretch_the_other_arm():
+    """The shared minimum duration only applies to targets at rest: streaming the right arm
+    does not keep re-planning the left arm's move, which would then never arrive."""
+    planner = RuckigInterpolation(DT, target_timeout=.03, minimum_duration=.01)
+    zero = np.zeros(6)
+    goal = _joint1(.02)
+    planner.target({'left': goal}, {'left': zero}, {'left': zero}, timestamp=0.)
+    t, k = 0., 0
+    while t < .5:
+        if k * .01 <= t:
+            q = _joint1(.1 * k * .01)
+            planner.target({'right': q}, {'right': zero}, {'right': zero}, timestamp=k * .01,
+                           target_velocities={'right': _joint1(.1)})
+            k += 1
+        t += DT
+        out = planner.step(timestamp=t)
+    np.testing.assert_array_equal(out['left'], goal)
+    assert not np.any(planner.velocity['left'])
+
+
+def test_due_time_sets_the_arrival_and_a_past_due_time_plans_at_once():
+    zero = _left(np.zeros(6))
+    q = _joint1(1e-6)
+    planner = RuckigInterpolation(DT, minimum_duration=.01)
+    planner.target(_left(q), zero, zero, timestamp=0., due=.03)
+    t = 0.
+    while True:
+        t += DT
+        out = planner.step(timestamp=t)['left']
+        if planner.finished() and np.allclose(out, q, atol=1e-12):
+            break
+    assert t == pytest.approx(.03, abs=DT + 1e-9)
+    late = RuckigInterpolation(DT, minimum_duration=.01)
+    late.target(_left(q), zero, zero, timestamp=1., due=.5)          # already past
+    for k in range(1, 10):
+        out = late.step(timestamp=1. + k * DT)['left']
+    np.testing.assert_allclose(out, q, atol=1e-12)
+    with pytest.raises(ValueError):
+        late.target(_left(q), zero, zero, timestamp=1., due=float('nan'))

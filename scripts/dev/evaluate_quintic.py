@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline comparison of waypoint, stream, and period-paced quintic references.
+"""Offline comparison of Ruckig with q / q+v / q+v+a targets and period-paced quintic references.
 
 Source the built workspace, then run. Output goes to runs/<time>_evaluate_quintic/
 unless --output-dir is given. No ROS nodes,
@@ -19,7 +19,8 @@ from dual_crx_control.interpolation.ruckig import (
     RuckigInterpolation, MAX_VELOCITY, MAX_ACCELERATION, MAX_JERK)
 
 DT = .002
-MODES = ('waypoint', 'stream', 'quintic')
+# Mode -> derivatives sent with each target (Ruckig only): 0 positions, 1 + velocity, 2 + acceleration.
+MODES = {'ruckig_q': 0, 'ruckig_qv': 1, 'ruckig_qva': 2, 'quintic': 0}
 LIMITS = np.array([MAX_VELOCITY, MAX_ACCELERATION, MAX_JERK])
 
 
@@ -27,7 +28,7 @@ def make_planner(mode, rate):
     if mode == 'quintic':
         return QuinticInterpolation(DT, input_period=1/rate, max_velocity=MAX_VELOCITY,
                                     max_acceleration=MAX_ACCELERATION, max_jerk=MAX_JERK)
-    return RuckigInterpolation(DT, mode=mode, input_period=1/rate, target_timeout=3/rate)
+    return RuckigInterpolation(DT, target_timeout=3/rate, minimum_duration=1/rate)
 
 
 def run(mode, case):
@@ -37,16 +38,24 @@ def run(mode, case):
     noisy = case == 'sine_noisy'
     rng = np.random.default_rng(20260928)
     arrivals = source_times + (rng.uniform(0., .008, len(source_times)) if noisy else 0.)
+    # Exact derivatives of the clean signal (what an analytic sender would send).
     if case.startswith('sine'):
         target = .1*np.sin(np.pi*source_times)
+        speed = .1*np.pi*np.cos(np.pi*source_times)
+        accel = -.1*np.pi**2*np.sin(np.pi*source_times)
     else:
         target = 1e-4*(np.arange(len(source_times))+1)
+        speed, accel = np.full(len(target), 1e-4*rate), np.zeros(len(target))
     if noisy:
         target += rng.normal(0., .0005, len(target))
     if case == 'reversal_dropout':
-        target = .002*np.sin(2*np.pi*source_times)
+        w = 2*np.pi
+        target = .002*np.sin(w*source_times)
+        speed, accel = .002*w*np.cos(w*source_times), -.002*w*w*np.sin(w*source_times)
         keep = ~((source_times > .7) & (source_times < 1.2))
         arrivals, source_times, target = arrivals[keep], source_times[keep], target[keep]
+        speed, accel = speed[keep], accel[keep]
+    order = MODES[mode]
     planner = make_planner(mode, rate)
     starts = {'left': np.zeros(6), 'right': np.full(6, np.pi)}
     zeros = {s: np.zeros(6) for s in starts}
@@ -60,8 +69,13 @@ def run(mode, case):
         while cursor < len(arrivals) and arrivals[cursor] <= now+1e-12:
             latest = target[cursor]
             commands = {s: q+np.array([latest, 0., 0., 0., 0., 0.]) for s, q in starts.items()}
+            derivatives = {}
+            if order >= 1:
+                derivatives['target_velocities'] = {s: np.array([speed[cursor], 0., 0., 0., 0., 0.]) for s in starts}
+            if order >= 2:
+                derivatives['target_accelerations'] = {s: np.array([accel[cursor], 0., 0., 0., 0., 0.]) for s in starts}
             began = time.perf_counter()
-            planner.target(commands, starts, zeros, timestamp=float(arrivals[cursor]))
+            planner.target(commands, starts, zeros, timestamp=float(arrivals[cursor]), **derivatives)
             planning_times.append(time.perf_counter()-began)
             if mode == 'quintic':
                 durations.append(planner.duration)
@@ -84,7 +98,9 @@ def run(mode, case):
                  else moving[:, 1])
     assert np.isfinite(trace).all()
     assert np.all(peaks <= np.tile(LIMITS, (1, 2)) + 1e-7), (mode, case, peaks)
-    assert abs(trace[-1, 2]-target[-1]) < 1e-10
+    if order == 0:
+        assert abs(trace[-1, 2]-target[-1]) < 1e-10
+    # Targets in motion: the last one is passed, then the timeout brakes to rest.
     assert np.max(abs(trace[-1, 3:5])) < 1e-10
     metrics = dict(
         mode=mode, case=case, rate_hz=rate,
@@ -132,7 +148,7 @@ def main():
                          (trace[:, 0] <= (4 if case.startswith('sine') else 2.5))]
             for i, ax in enumerate(axes):
                 ax.plot(view[:, 0], view[:, 2+i], label=mode, linewidth=1)
-            if mode == 'waypoint':
+            if mode == 'ruckig_q':
                 axes[0].step(view[:, 0], view[:, 1], where='post', label='received target', color='gray', alpha=.6)
         for ax, label in zip(axes, ('Position [rad]', 'Velocity [rad/s]',
                                   'Acceleration [rad/s²]', 'Jerk estimate [rad/s³]')):
@@ -153,8 +169,9 @@ def main():
                          'Sine RMSE uses the clean continuous sine; other RMSE uses latest received target.')
     (args.output_dir/'metrics.json').write_text(json.dumps(dict(metadata=metadata, results=results), indent=2)+'\n')
     lines = [
-        '# Quintic offline evaluation, version 3', '',
-        'Comparison of the existing waypoint and stream modes with the new quintic mode. '
+        '# Interpolation offline evaluation, version 4', '',
+        'Comparison of Ruckig with positions only (q), q + velocity and q + velocity + acceleration '
+        '(exact derivatives of the clean signal) and the quintic mode. '
         'No robot is connected; both arms are included in planning, while metrics and plots show left J1.', '',
         '| Scenario | Mode | Position RMSE (rad) | Acceleration RMS (rad/s²) | Jerk RMS (rad/s³) | Rest sample fraction | Quintic median planning horizon (s) |',
         '|---|---|---:|---:|---:|---:|---:|',
@@ -179,7 +196,7 @@ def main():
         'the planning horizon and increase tracking lag.',
         'This makes quintic suitable for motion that prioritizes smoothness and coming to rest '
         'at segment ends; it cannot replace low-latency continuous tracking.',
-        'All 15 scenario/mode combinations pass assertions for finite values, velocity, '
+        'All 20 scenario/mode combinations pass assertions for finite values, velocity, '
         'acceleration, discrete jerk limits, and final rest. The entire quintic curve also '
         'undergoes conservative analytical limit checks.',
         'Local execution timings are recorded in metrics.json and do not constitute '

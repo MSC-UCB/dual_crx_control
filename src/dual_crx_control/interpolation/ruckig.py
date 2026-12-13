@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 
-from dual_crx_control._ruckig import Generator
+from dual_crx_control._ruckig import Generator, stopping_envelope
 from dual_crx_control.robot.joint_config import SIDES
 
 # CRX-5iA model: fanuc_crx_description/urdf/crx5ia_urdf_macro.xacro.
@@ -52,14 +52,44 @@ def planning_limits(acceleration_fraction=DEFAULT_ACCELERATION_LIMIT_FRACTION,
             scaled(CONTROLLER_JERK_LIMIT_DEG, jerk_fraction))
 
 
+# Relative margin below the velocity limit when projecting target states, so that
+# floating-point rounding never puts a projected state outside Ruckig's check.
+FEASIBILITY_MARGIN = 1e-6
+# A target in motion is joined on its trajectory within this time after its due time;
+# otherwise the arm plans time-synchronized to the target state (Generator.join()).
+# Correcting a 2 ms time-base jitter at 0.5 rad/s with jerk 1/3 takes ~0.1 s.
+JOIN_HORIZON_SEC = .25
+
+
+def feasible_target_state(velocity, acceleration, max_velocity, max_acceleration, max_jerk):
+    """Project a target (v, a) per joint into the states Ruckig can plan to and leave.
+
+    Velocity is clipped to the limit first and kept; only acceleration is reduced.
+    |a| <= max_acceleration and |v| + a²/(2·jerk) <= max_velocity: with jerk-limited
+    acceleration, a joint at v with acceleration a moves a²/(2·jerk) faster before
+    a reaches zero. Ruckig checks this only for arriving (decelerating into the
+    target); leaving with the same sign exceeds the limit just the same.
+    """
+    vmax = np.asarray(max_velocity, dtype=float) * (1. - FEASIBILITY_MARGIN)
+    v = np.clip(np.asarray(velocity, dtype=float), -vmax, vmax)
+    cap = np.minimum(np.asarray(max_acceleration, dtype=float),
+                     np.sqrt(2. * np.asarray(max_jerk, dtype=float) * np.maximum(0., vmax - np.abs(v))))
+    return v, np.clip(np.asarray(acceleration, dtype=float), -cap, cap)
+
+
 class RuckigInterpolation:
-    def __init__(self, dt, *, mode='waypoint', input_period=None, target_timeout=None,
-                 minimum_duration=None, limits=None):
-        if mode not in ('waypoint', 'stream'):
-            raise ValueError('Ruckig target mode must be waypoint or stream')
-        if mode == 'stream' and (
-                input_period is None or not math.isfinite(input_period) or input_period <= 0):
-            raise ValueError('stream mode requires a positive input period')
+    """Plan each arm to the latest target state (q, v, a) within the limits.
+
+    A target with only positions ends at rest (v = a = 0), time-synchronized across
+    the arm's joints. Target velocities and accelerations, when given, are projected
+    with feasible_target_state(); such a target in motion stands for the trajectory
+    q + v·t + a·t²/2 around its due time, and each joint joins that trajectory as
+    soon as it can on time (Generator.join()). Past the end of a plan Ruckig
+    keeps the final acceleration, so a target in motion needs a successor within
+    `target_timeout`; otherwise the arm brakes to rest from its current state.
+    """
+
+    def __init__(self, dt, *, target_timeout=None, minimum_duration=None, limits=None):
         if target_timeout is not None and (
                 not math.isfinite(target_timeout) or target_timeout <= 0):
             raise ValueError('Ruckig target timeout must be positive')
@@ -72,77 +102,112 @@ class RuckigInterpolation:
         # Each new target arrives no earlier than this after it is planned (the
         # 'reach it one input period later' semantics); stops ignore it.
         self.minimum_duration = minimum_duration or 0.
-        self.active = set()
-        self.mode = mode
-        self.input_period = input_period
         self.target_timeout = target_timeout
-        self.stream_state = {}
+        self.active = set()
         self.targets = {}
+        # Per arm: (time of the last target, whether that target ends in motion).
+        self.last_target = {}
         self.last_step_time = None
         self.positions = {}
         self.velocity = {}
         self.acceleration = {}
 
-    def target(self, commands, positions, velocities, timestamp=None, target_velocities=None):
-        """Plan to the new targets.
+    def prepare(self, commands, target_velocities=None, target_accelerations=None):
+        """Validate and project targets: {side: (q, v, a, clipped)} without planning.
 
-        target_velocities (optional, per arm, rad/s) are the upstream trajectory's own
-        velocities. Stream mode passes them through (clipped to the limits) instead of
-        estimating the velocity from consecutive targets; waypoint mode ignores them.
+        `clipped` lists (joint index, given v, used v, given a, used a) for joints whose
+        state was outside the feasible set. Accelerations require velocities.
         """
-        timestamp = time.monotonic() if timestamp is None else float(timestamp)
-        if not math.isfinite(timestamp):
-            raise ValueError('Ruckig target timestamp must be finite')
+        if target_accelerations is not None and target_velocities is None:
+            raise ValueError('target accelerations require target velocities')
+        prepared = {}
         for side, q in commands.items():
             q = np.asarray(q, dtype=float)
             if q.shape != (6,) or not np.isfinite(q).all():
                 raise ValueError('Ruckig targets must be finite six-joint vectors')
-            target_velocity = np.zeros(6)
-            # Stream mode passes no target acceleration: a second difference of
-            # sampled targets lags by a period and makes Ruckig overshoot.
-            target_acceleration = np.zeros(6)
-            given = None if target_velocities is None else target_velocities.get(side)
-            if given is not None:
-                given = np.asarray(given, dtype=float)
-                if given.shape != (6,) or not np.isfinite(given).all():
-                    raise ValueError('Ruckig target velocities must be finite six-joint vectors')
-            if self.mode == 'stream' and given is not None:
-                target_velocity = np.clip(given, -np.asarray(self.max_velocity), np.asarray(self.max_velocity))
-                self.stream_state[side] = {
-                    'target': q.copy(), 'timestamp': timestamp, 'holding': False,
-                }
-            elif self.mode == 'stream':
-                state = self.stream_state.get(side)
-                if state is not None:
-                    # Arrival times jitter by a few ms (callbacks wait for the
-                    # 500 Hz tick); dividing by them turned that into velocity
-                    # noise, overshoot and ~200 ms lag at 100 Hz on hardware.
-                    # Publishers run on a fixed-rate timer, so count whole input
-                    # periods instead: at least one, a dropped sample counts two.
-                    periods = max(1, round((timestamp - state['timestamp']) / self.input_period))
-                    target_velocity = np.clip(
-                        (q - state['target']) / (periods * self.input_period),
-                        -np.asarray(self.max_velocity), np.asarray(self.max_velocity))
-                self.stream_state[side] = {
-                    'target': q.copy(), 'timestamp': timestamp, 'holding': False,
-                }
-            self.generator.set_minimum_duration(self.minimum_duration)
-            self.generator.target(
-                SIDES.index(side), q, positions[side], velocities[side],
-                target_velocity, target_acceleration)
+            given = []
+            for name, values in (('velocities', target_velocities), ('accelerations', target_accelerations)):
+                value = None if values is None else values.get(side)
+                if values is not None and value is None:
+                    raise ValueError(f'target {name} must cover every targeted arm')
+                value = np.zeros(6) if value is None else np.asarray(value, dtype=float)
+                if value.shape != (6,) or not np.isfinite(value).all():
+                    raise ValueError(f'Ruckig target {name} must be finite six-joint vectors')
+                given.append(value)
+            v, a = feasible_target_state(*given, self.max_velocity, self.max_acceleration, self.max_jerk)
+            clipped = [(j, given[0][j], v[j], given[1][j], a[j]) for j in range(6)
+                       if v[j] != given[0][j] or a[j] != given[1][j]]
+            prepared[side] = (q, v, a, clipped)
+        return prepared
+
+    def stopping_envelope(self, q, v, a):
+        """(lower, upper) joint positions reached if the arm leaves target state (q, v, a) and
+        no further target arrives: constant acceleration until the timeout, then a brake."""
+        try:
+            return stopping_envelope(q, v, a, self.target_timeout or 0., self.max_velocity,
+                                     self.max_acceleration, self.max_jerk)
+        except RuntimeError as exc:  # Ruckig failed: reject the target rather than the node
+            raise ValueError(f'stop distance of the target state not computable: {exc}') from exc
+
+    def target(self, commands, positions, velocities, timestamp=None, target_velocities=None,
+               target_accelerations=None, due=None):
+        """Plan to the new target states; returns prepare()'s result.
+
+        positions/velocities are the measured joints, used only for an arm's first target.
+        target_velocities/target_accelerations (optional, per arm, rad/s and rad/s²)
+        are the upstream trajectory's own derivatives; without them the target is a rest.
+        due (optional, same clock as the step timestamps) is when the target state should
+        be reached, e.g. its send time plus a fixed delay; default `timestamp +
+        minimum_duration`. Stamped due times remove arrival jitter: arrival-based timing on
+        the 2 ms output grid gives each plan 8 or 12 ms for 10 ms of trajectory, and exact
+        (v, a) targets then force a jerk-limited correction at every target. A target at
+        rest is reached no earlier than its due time (minimum duration); a target in motion
+        is joined on its trajectory (see the class docstring), early or late.
+        """
+        timestamp = time.monotonic() if timestamp is None else float(timestamp)
+        if not math.isfinite(timestamp):
+            raise ValueError('Ruckig target timestamp must be finite')
+        prepared = self.prepare(commands, target_velocities, target_accelerations)
+        if self.target_timeout is None and any(
+                np.any(v) or np.any(a) for _, v, a, _ in prepared.values()):
+            raise ValueError('targets in motion require a target timeout')
+        # A plan computed at the next step starts from the last output sample.
+        start = timestamp if self.last_step_time is None else self.last_step_time
+        if due is None:
+            minimum_duration = self.minimum_duration
+            due = timestamp + self.minimum_duration
+        else:
+            due = float(due)
+            if not math.isfinite(due):
+                raise ValueError('Ruckig target due time must be finite')
+            minimum_duration = max(0., due - start)
+        for side, (q, v, a, _) in prepared.items():
+            moving = bool(np.any(v) or np.any(a))
+            if moving:
+                self.generator.join(SIDES.index(side), q, positions[side], velocities[side], v, a,
+                                    due - start, JOIN_HORIZON_SEC)
+            else:
+                # Only targets at rest use the (shared) minimum duration; setting it for a
+                # target in motion would re-stretch the other arm's running plan.
+                self.generator.set_minimum_duration(minimum_duration)
+                self.generator.target(SIDES.index(side), q, positions[side], velocities[side], v, a)
             self.targets[side] = q.copy()
+            self.last_target[side] = (timestamp, moving)
             self.active.add(side)
+        return prepared
+
+    def brake(self, sides=None):
+        """Bring arms to rest from their current reference state (no return to a target)."""
+        self.generator.set_minimum_duration(0.)
+        for side in self.active if sides is None else sides:
+            self.generator.brake(SIDES.index(side))
+            self.targets[side] = None
+            if side in self.last_target:
+                self.last_target[side] = (self.last_target[side][0], False)
 
     def stop(self):
-        """Target the current reference position with zero velocity/acceleration."""
-        zeros = np.zeros(6)
-        self.generator.set_minimum_duration(0.)
-        for side in self.active:
-            if side in self.positions:
-                self.generator.target(SIDES.index(side), self.positions[side], zeros, zeros, zeros, zeros)
-                self.targets[side] = self.positions[side].copy()
-            if side in self.stream_state:
-                self.stream_state[side]['holding'] = True
+        """Brake every active arm to rest from its current reference state."""
+        self.brake()
 
     def hold_at(self, positions):
         """Plan from the current reference state to rest at `positions` (e.g. the measured joints).
@@ -162,8 +227,8 @@ class RuckigInterpolation:
                 raise ValueError('Ruckig hold positions must be finite six-joint vectors')
             self.generator.target(SIDES.index(side), q, zeros, zeros, zeros, zeros)
             self.targets[side] = q.copy()
-            if side in self.stream_state:
-                self.stream_state[side]['holding'] = True
+            if side in self.last_target:
+                self.last_target[side] = (self.last_target[side][0], False)
 
     def finished(self):
         return all(side in self.velocity
@@ -174,18 +239,11 @@ class RuckigInterpolation:
         timestamp = time.monotonic() if timestamp is None else float(timestamp)
         if not math.isfinite(timestamp):
             raise ValueError('Ruckig step timestamp must be finite')
-        if self.mode == 'stream' and self.target_timeout is not None:
-            for side in tuple(self.active):
-                state = self.stream_state.get(side)
-                if state is None or state['holding']:
-                    continue
-                if timestamp - state['timestamp'] >= self.target_timeout:
-                    zeros = np.zeros(6)
-                    self.generator.set_minimum_duration(0.)
-                    self.generator.target(
-                        SIDES.index(side), state['target'], zeros, zeros,
-                        zeros, zeros)
-                    state['holding'] = True
+        if self.target_timeout is not None:
+            expired = [side for side, (received, moving) in self.last_target.items()
+                       if moving and timestamp - received >= self.target_timeout]
+            if expired:
+                self.brake(expired)
         positions, velocities, accelerations = self.generator.step()
         self.last_step_time = timestamp
         q = np.asarray(positions).reshape(2, 6)

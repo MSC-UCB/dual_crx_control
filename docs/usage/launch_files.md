@@ -30,7 +30,7 @@ itself**; run a motion script or teleoperation in another terminal.
 | `left_robot_ip`, `right_robot_ip` | `192.168.2.100`, `192.168.1.100` | Controller addresses |
 | `method` | `ruckig` | Interpolation: `ruckig`, `quintic`, `cubic`, `linear` ([interpolation_methods.md](../reference/interpolation_methods.md)) |
 | `input_rate_hz` | `100.0` | Rate your motion sender publishes at. Match it to the script's `--rate` |
-| `ruckig_target_mode` | `waypoint` | `waypoint` or `stream` |
+| `ruckig_target_timeout` | 3 input periods | Ruckig: seconds without a new target before a target in motion brakes to rest |
 | `acceleration_limit_fraction`, `jerk_limit_fraction` | `1.0`, `0.333` | Fraction of the controller's limit table |
 | `collision_force_limit` | `true` | ROS force limiter ([ros_collision_limiter.md](../safety/ros_collision_limiter.md)) |
 | `collision_force_threshold_n` | `20.0` | Limiter threshold per force axis, N |

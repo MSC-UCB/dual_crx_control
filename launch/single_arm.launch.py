@@ -112,22 +112,22 @@ def launch_setup(context):
         )
         for side in active_arms
     ]
+    # Empty: the node's default of 3 input periods.
+    timeout = LaunchConfiguration("ruckig_target_timeout").perform(context).strip()
+    target_timeout = {"ruckig_target_timeout": float(timeout)} if timeout else {}
     interpolation = Node(
         package="dual_crx_control", executable="interpolation_node",
         namespace=namespace, output="screen", parameters=[{
             "active_arms": active_arms,
             "input_rate_hz": ParameterValue(LaunchConfiguration("input_rate_hz"), value_type=float),
             "method": LaunchConfiguration("method"),
-            "ruckig_target_mode": LaunchConfiguration("ruckig_target_mode"),
             "acceleration_limit_fraction": ParameterValue(
                 LaunchConfiguration("acceleration_limit_fraction"), value_type=float),
             "jerk_limit_fraction": ParameterValue(LaunchConfiguration("jerk_limit_fraction"), value_type=float),
-            "ruckig_target_timeout": ParameterValue(
-                LaunchConfiguration("ruckig_target_timeout"), value_type=float),
             # Motion gate (interpolation/gate.py): physical arms also need FANUC robot_status.
             "require_robot_status": not mock,
             "require_limiter": collision_force_limit,
-        }],
+        }, target_timeout],
     )
     # A dead driver or interpolator must not leave a half-working stack: shut down everything.
     process_watch = [
@@ -251,14 +251,12 @@ def generate_launch_description():
         DeclareLaunchArgument("left_robot_ip", default_value="192.168.2.100"),
         DeclareLaunchArgument("input_rate_hz", default_value="100.0"),
         DeclareLaunchArgument("method", default_value="ruckig", choices=["linear", "cubic", "ruckig", "quintic"]),
-        DeclareLaunchArgument("ruckig_target_mode", default_value="waypoint",
-                              choices=["waypoint", "stream"],
-                              description="Ruckig target semantics: waypoint (to rest at each target) or stream (pass through with estimated velocity)"),
         DeclareLaunchArgument("acceleration_limit_fraction", default_value="1.0",
                               description="Acceleration limit as a fraction of the controller J519 acceleration table (0 < f <= 1)"),
         DeclareLaunchArgument("jerk_limit_fraction", default_value="0.333",
                               description="Jerk limit as a fraction of the controller J519 jerk table (0 < f <= 1)"),
-        DeclareLaunchArgument("ruckig_target_timeout", default_value="0.2",
-                              description="Seconds without a stream target before hold"),
+        DeclareLaunchArgument("ruckig_target_timeout", default_value="",
+                              description="Seconds without a new target before a target in motion "
+                                          "(velocity/acceleration given) brakes to rest; empty: 3 / input_rate_hz"),
         OpaqueFunction(function=launch_setup),
     ])

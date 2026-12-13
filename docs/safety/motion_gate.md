@@ -50,7 +50,8 @@ back to `ACTIVE` after a stop: [safety_overview.md](safety_overview.md#after-a-s
 Why three reactions:
 
 - **Software problem**: the arm still follows commands, so it slows down smoothly
-  (`STOPPING`). Quintic and Ruckig decelerate; linear and cubic hold the last command.
+  (`STOPPING`). Ruckig brakes from its current state; quintic comes to rest at the
+  reference position where the stop began; linear and cubic hold the last command.
 - **Controller problem**: the arm no longer follows commands, so sending stops at once.
 - **Contact stop STOP** ([fanuc_dcs_contact_stop.md](fanuc_dcs_contact_stop.md)): the controller
   still follows the stream for 110–185 ms.
@@ -61,7 +62,8 @@ Why three reactions:
 ## Output guards
 
 - **Joint limits**: a target within 1° of a URDF limit is rejected whole (both arms
-  of a two-arm target).
+  of a two-arm target). For a Ruckig target in motion, the same applies to its brake
+  distance ([details](../reference/interpolation_methods.md#ruckig-target-states)).
 - **Step limit**: each 2 ms step is limited to 1.5 × max velocity. A warning means
   the timer stalled.
 - **Tracking monitor** (while `ACTIVE`): `FAULT` when, for 50 ms,

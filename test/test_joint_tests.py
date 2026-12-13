@@ -169,39 +169,58 @@ def test_stale_feedback_stops_sending():
     assert node.failed and node.outcome.startswith('failed')
 
 
-# ---------- target velocities (stream mode) ----------
+# ---------- target velocities and accelerations ----------
 
-def test_sine_sends_its_exact_velocity_only_when_asked():
+@pytest.mark.parametrize('derivatives', ['velocity', 'acceleration'])
+def test_sine_sends_its_exact_derivatives_only_when_asked(derivatives):
     args = joint_sine.parse_args(['--arms', 'left', '--amplitude-deg', '5', '--period', '1.2', '--duration', '4',
-                                  '--ramp-time', '1', '--rate', '100', '--send-velocity'])
+                                  '--ramp-time', '1', '--rate', '100', '--send-derivatives', derivatives])
     node = fake(joint_sine.JointSine, args)
     calls = []
-    node.client.publish.side_effect = lambda commands, velocities=None: calls.append(
-        (node.clock, commands['left'][0] - START['left'][0], None if velocities is None else velocities['left'].copy()))
+    node.client.publish.side_effect = lambda commands, *extra: calls.append(
+        (node.clock, commands['left'][0] - START['left'][0], [x['left'].copy() for x in extra]))
     while not node.done and node.clock < 10.:
         node.tick()
         node.clock += .01
+    order = 1 if derivatives == 'velocity' else 2
+    assert all(len(c[2]) == order and not any(np.any(x[1:]) for x in c[2]) for c in calls)
     t = np.array([c[0] for c in calls]); q = np.array([c[1] for c in calls])
-    v = np.array([c[2][0] for c in calls])
-    assert all(c[2] is not None and not np.any(c[2][1:]) for c in calls)
     inside = (t > .05) & (t < 3.95)
-    np.testing.assert_allclose(v[inside], np.gradient(q, t)[inside], atol=2e-3)
-    assert v[t >= 4.].tolist() == [0.] * int((t >= 4.).sum())
-    assert ('目标速度', '随目标发送（解析值）') in node.settings()
+    expected = q
+    for k in range(order):
+        expected = np.gradient(expected, t)
+        sent = np.array([c[2][k][0] for c in calls])
+        np.testing.assert_allclose(sent[inside & (t > .05 * (k + 1)) & (t < 4 - .05 * (k + 1))],
+                                   expected[inside & (t > .05 * (k + 1)) & (t < 4 - .05 * (k + 1))],
+                                   atol=2e-3 if k == 0 else 3e-2)
+        assert sent[t >= 4.].tolist() == [0.] * int((t >= 4.).sum())
+    label = dict(node.settings())['随目标发送']
+    assert ('加速度' in label) == (order == 2) and '速度' in label
     plain = fake(joint_sine.JointSine, joint_sine.parse_args(['--arms', 'left']))
-    assert plain.offset_velocity(1.) is None and not plain.sends_velocity()
+    assert plain.sent_derivatives() == 0
 
 
-def test_client_publishes_optional_velocities():
+def test_client_publishes_one_point_trajectories_with_optional_derivatives():
     from types import SimpleNamespace
     from dual_crx_control.interpolation.client import JointTargetClient
+    from dual_crx_control.robot.joint_config import JOINT_NAMES
     sent = []
     client = JointTargetClient.__new__(JointTargetClient)
     client.arms = ('left',)
     client.publisher = SimpleNamespace(publish=sent.append)
+    from rclpy.clock import Clock, ClockType
+    client.clock = Clock(clock_type=ClockType.SYSTEM_TIME)
     q = np.zeros(6)
     client.publish({'left': q})
     client.publish({'left': q}, velocities={'left': np.arange(6.)})
-    assert list(sent[0].velocity) == [] and list(sent[1].velocity) == list(range(6))
-    with pytest.raises(ValueError):
-        client.publish({'left': q}, velocities={'left': np.full(6, np.nan)})
+    client.publish({'left': q}, {'left': np.arange(6.)}, {'left': -np.arange(6.)})
+    assert all(list(m.joint_names) == JOINT_NAMES['left'] and len(m.points) == 1 for m in sent)
+    assert all(m.header.stamp.sec > 0 for m in sent)              # send time, used for timing
+    points = [m.points[0] for m in sent]
+    assert [len(p.velocities) for p in points] == [0, 6, 6]
+    assert [len(p.accelerations) for p in points] == [0, 0, 6]
+    assert list(points[2].accelerations) == list(-np.arange(6.))
+    for bad in ({'velocities': {'left': np.full(6, np.nan)}},
+                {'accelerations': {'left': np.zeros(6)}}):       # accelerations need velocities
+        with pytest.raises(ValueError):
+            client.publish({'left': q}, **bad)

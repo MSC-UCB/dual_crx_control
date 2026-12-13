@@ -57,7 +57,7 @@ def write_run(folder, *, step=True, trip_at=None, with_monitor=True):
     info = {'script': 'joint_step.py' if step else 'joint_sine.py', 'title': 'synthetic', 'arms': ['left'],
             'joint': 1, 'settings': [['阶跃', '+2°']], 'args': {'step_deg': 2.} if step else {},
             'interpolation': {'method': 'ruckig', 'acceleration_limit_fraction': 1., 'jerk_limit_fraction': 1.,
-                              'input_rate_hz': 50., 'ruckig_target_mode': 'waypoint'},
+                              'input_rate_hz': 50., 'ruckig_target_timeout': .06},
             'force_limit_n': 20., 'motion_start_s': 2., 'outcome': 'completed'}
     (folder / 'run.json').write_text(json.dumps(info))
     return folder

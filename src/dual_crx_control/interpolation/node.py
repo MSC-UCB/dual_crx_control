@@ -31,47 +31,59 @@ from lifecycle_msgs.msg import State
 from rcl_interfaces.msg import ParameterDescriptor
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray, String
+from trajectory_msgs.msg import JointTrajectory
 
 from dual_crx_control.interpolation.gate import (
     ACTIVE, CONTACT, CONTROLLER, DEFAULT_TOLERANCE_DEG, DEFAULT_TOLERANCE_LAG_SEC, FAULT,
-    STEP_FACTOR, STOPPING, WAIT, MotionGate, TrackingMonitor, check_target_limits,
-    clamp_step, parse_joint_limits)
+    STEP_FACTOR, STOPPING, WAIT, MotionGate, TrackingMonitor, check_stopping_limits,
+    check_target_limits, clamp_step, parse_joint_limits)
 from dual_crx_control.interpolation.trajectory import JointSegment, OUTPUT_RATE_HZ, validate_rate
 from dual_crx_control.robot.joint_config import (
     INTERPOLATED_COMMANDS_TOPIC, INTERPOLATION_STATE_TOPIC, JOINT_NAMES, JOINT_TARGETS_TOPIC,
     LIMITER_STATE_TOPIC, ROBOT_DESCRIPTION_TOPIC, SIDES, arm_topic, declare_active_arms)
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+DEFAULT_LATENCY_ALLOWANCE_SEC = .004
+MAX_STAMP_AHEAD_SEC = .05
 LATCHED_RELIABLE = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                               reliability=ReliabilityPolicy.RELIABLE)
 
 
-def joint_targets(message):
-    """Validate and order one complete arm or both arms (limits are checked separately)."""
-    names = list(message.name)
-    if len(names) not in (6, 12) or len(set(names)) != len(names) or len(message.position) != len(names):
-        raise ValueError('expected 6 or 12 unique joint names with matching positions')
+def joint_target_state(message):
+    """Validate and order a one-point JointTrajectory target (limits are checked separately).
+
+    Returns ({side: q}, {side: v} or None, {side: a} or None) for one complete arm or
+    both arms. Velocities and accelerations are optional (empty arrays); accelerations
+    require velocities. Effort is not supported. time_from_start is not used; the
+    caller reads header.stamp (see InterpolationNode.target_due()).
+    """
+    names = list(message.joint_names)
+    if len(message.points) != 1:
+        raise ValueError(f'expected exactly one trajectory point, got {len(message.points)}')
+    point = message.points[0]
+    if len(names) not in (6, 12) or len(set(names)) != len(names):
+        raise ValueError('expected 6 or 12 unique joint names')
     arms = tuple(s for s in SIDES if set(JOINT_NAMES[s]).issubset(names))
     if set(names) != {n for s in arms for n in JOINT_NAMES[s]}:
         raise ValueError('target must contain complete left and/or right J1..J6')
-    values = dict(zip(names, message.position))
-    if not np.isfinite(message.position).all():
-        raise ValueError('joint positions must be finite')
-    return {s: np.array([values[n] for n in JOINT_NAMES[s]]) for s in arms}
+    if len(point.effort):
+        raise ValueError('target effort is not supported')
 
+    def ordered(values, label):
+        if len(values) != len(names):
+            raise ValueError(f'target {label} must match the joint names')
+        values = np.asarray(values, dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(f'target {label} must be finite')
+        by_name = dict(zip(names, values))
+        return {s: np.array([by_name[n] for n in JOINT_NAMES[s]]) for s in arms}
 
-def joint_target_velocities(message):
-    """Optional target velocities in the same message, ordered like joint_targets(); None when absent."""
-    if len(message.velocity) == 0:
-        return None
-    names = list(message.name)
-    if len(message.velocity) != len(names):
-        raise ValueError('target velocities must match the joint names')
-    if not np.isfinite(message.velocity).all():
-        raise ValueError('target velocities must be finite')
-    values = dict(zip(names, message.velocity))
-    arms = tuple(s for s in SIDES if set(JOINT_NAMES[s]).issubset(names))
-    return {s: np.array([values[n] for n in JOINT_NAMES[s]]) for s in arms}
+    positions = ordered(point.positions, 'positions')
+    velocities = ordered(point.velocities, 'velocities') if len(point.velocities) else None
+    accelerations = ordered(point.accelerations, 'accelerations') if len(point.accelerations) else None
+    if accelerations is not None and velocities is None:
+        raise ValueError('target accelerations require target velocities')
+    return positions, velocities, accelerations
 
 
 class InterpolationNode(Node):
@@ -84,11 +96,18 @@ class InterpolationNode(Node):
         if self.method not in ('linear', 'cubic', 'ruckig', 'quintic'):
             raise ValueError('method must be linear, cubic, ruckig or quintic')
         if self.method == 'ruckig':
-            self.ruckig_target_mode = self.declare_parameter('ruckig_target_mode', 'waypoint', read_only).value
-            if self.ruckig_target_mode not in ('waypoint', 'stream'):
-                raise ValueError('ruckig_target_mode must be waypoint or stream')
+            # A target in motion (velocity/acceleration given) without a successor
+            # within this time brakes to rest. Three periods tolerate one lost target.
             self.ruckig_target_timeout = self.declare_parameter(
-                'ruckig_target_timeout', 2.0 / self.input_rate, read_only).value
+                'ruckig_target_timeout', 3.0 / self.input_rate, read_only).value
+            if not math.isfinite(self.ruckig_target_timeout) or self.ruckig_target_timeout <= 0:
+                raise ValueError('ruckig_target_timeout must be positive')
+            # A stamped target is due at header.stamp + 1/input_rate_hz + this allowance
+            # (transport latency plus up to one 2 ms output tick before it is planned).
+            self.ruckig_latency_allowance = self.declare_parameter(
+                'ruckig_latency_allowance', DEFAULT_LATENCY_ALLOWANCE_SEC, read_only).value
+            if not math.isfinite(self.ruckig_latency_allowance) or self.ruckig_latency_allowance < 0:
+                raise ValueError('ruckig_latency_allowance must be finite and non-negative')
         # Fail closed by default; the launch files pass explicit values.
         require_status = self.declare_parameter('require_robot_status', True, read_only).value
         require_limiter = self.declare_parameter('require_limiter', True, read_only).value
@@ -116,8 +135,11 @@ class InterpolationNode(Node):
         self.reset_motion()
         log = self.get_logger()
         if self.method == 'ruckig':
-            log.info(f'Ruckig {self.ruckig_target_mode} at {OUTPUT_RATE_HZ:g} Hz; each target arrives '
-                     f'no earlier than {1/self.input_rate:g} s after it is planned; '
+            log.info(f'Ruckig at {OUTPUT_RATE_HZ:g} Hz; each target state (q, optional v, a) is due '
+                     f'at header.stamp + {1/self.input_rate + self.ruckig_latency_allowance:g} s '
+                     f'(unstamped: {1/self.input_rate:g} s after it is received; a target in motion is '
+                     f'joined on its trajectory); a target '
+                     f'in motion brakes to rest after {self.ruckig_target_timeout:g} s without a successor; '
                      f'max velocity={max_velocity} rad/s; max acceleration={max_acceleration} rad/s²; '
                      f'max jerk={max_jerk} rad/s³ ({fractions})')
         elif self.method == 'quintic':
@@ -150,7 +172,7 @@ class InterpolationNode(Node):
         self.create_subscription(String, ROBOT_DESCRIPTION_TOPIC, self.description, LATCHED)
         self.state_pub = self.create_publisher(String, INTERPOLATION_STATE_TOPIC, LATCHED)
         self.command_pub = self.create_publisher(JointState, INTERPOLATED_COMMANDS_TOPIC, 10)
-        self.create_subscription(JointState, JOINT_TARGETS_TOPIC, self.target, 1)
+        self.create_subscription(JointTrajectory, JOINT_TARGETS_TOPIC, self.target, 1)
         self.publish_state()
         self.timer = self.create_timer(1 / OUTPUT_RATE_HZ, self.tick,
                                       clock=Clock(clock_type=ClockType.STEADY_TIME))
@@ -161,8 +183,7 @@ class InterpolationNode(Node):
         if self.method == 'ruckig':
             from dual_crx_control.interpolation.ruckig import RuckigInterpolation
             return RuckigInterpolation(
-                1 / OUTPUT_RATE_HZ, mode=self.ruckig_target_mode, input_period=1 / self.input_rate,
-                target_timeout=self.ruckig_target_timeout if self.ruckig_target_mode == 'stream' else None,
+                1 / OUTPUT_RATE_HZ, target_timeout=self.ruckig_target_timeout,
                 minimum_duration=1 / self.input_rate, limits=self.limits)
         if self.method == 'quintic':
             from dual_crx_control.interpolation.quintic import QuinticInterpolation
@@ -227,18 +248,51 @@ class InterpolationNode(Node):
         try:
             if self.state != ACTIVE:
                 raise ValueError(f'interpolator is {self.state} ({"; ".join(self.reasons)})')
-            commands = joint_targets(msg)
+            commands, velocities, accelerations = joint_target_state(msg)
             if not set(commands).issubset(self.active_arms):
                 raise ValueError('target includes an inactive arm')
             check_target_limits(commands, self.gate.limits)
-            self.accept(commands, joint_target_velocities(msg))
+            self.accept(commands, velocities, accelerations, stamp=msg.header.stamp)
         except (ValueError, TypeError) as exc:
             self.get_logger().warning(f'Joint target rejected: {exc}', throttle_duration_sec=2.)
 
-    def accept(self, commands, target_velocities=None):
+    def target_due(self, stamp, now):
+        """Monotonic time at which a stamped Ruckig target is due; None when unstamped.
+
+        Raises ValueError for a stamp older than the target timeout (stale) or more than
+        MAX_STAMP_AHEAD_SEC in the future (sender clock differs from this machine's).
+        """
+        stamp_ns = stamp.sec * 10**9 + stamp.nanosec
+        if stamp_ns == 0:
+            return None
+        age = (self.get_clock().now().nanoseconds - stamp_ns) * 1e-9
+        if not -MAX_STAMP_AHEAD_SEC <= age <= self.ruckig_target_timeout:
+            raise ValueError(f'target header.stamp is {age * 1e3:+.0f} ms old; allowed '
+                             f'{-MAX_STAMP_AHEAD_SEC * 1e3:.0f}..{self.ruckig_target_timeout * 1e3:.0f} ms '
+                             '(stale target or sender clock differs from this machine)')
+        return now - age + 1 / self.input_rate + self.ruckig_latency_allowance
+
+    def accept(self, commands, target_velocities=None, target_accelerations=None, stamp=None):
+        """Plan to the targets. Only Ruckig uses target velocities/accelerations and the stamp."""
+        if self.method == 'ruckig':
+            now = time.monotonic()
+            due = None if stamp is None else self.target_due(stamp, now)
+            prepared = self.planner.prepare(commands, target_velocities, target_accelerations)
+            check_stopping_limits({side: self.planner.stopping_envelope(q, v, a)
+                                   for side, (q, v, a, _) in prepared.items() if np.any(v) or np.any(a)},
+                                  self.gate.limits)
+            self.planner.target(commands, self.positions, self.velocities, timestamp=now,
+                                target_velocities=target_velocities, target_accelerations=target_accelerations,
+                                due=due)
+            clipped = [f'{side}_J{j + 1} v {gv:.4g}->{v:.4g} a {ga:.4g}->{a:.4g}'
+                       for side, (*_, notes) in prepared.items() for j, gv, v, ga, a in notes]
+            if clipped:
+                self.get_logger().warning(
+                    'Target velocity/acceleration outside the limits, projected (rad/s, rad/s²): '
+                    + '; '.join(clipped), throttle_duration_sec=2.)
+            return
         if self.planner is not None:
-            self.planner.target(commands, self.positions, self.velocities, timestamp=time.monotonic(),
-                                target_velocities=target_velocities)
+            self.planner.target(commands, self.positions, self.velocities, timestamp=time.monotonic())
             return
         now = time.monotonic()
         segments = {}

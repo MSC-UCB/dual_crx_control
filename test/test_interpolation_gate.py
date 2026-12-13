@@ -5,9 +5,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 import rclpy
+import rclpy.duration
 from rclpy.parameter import Parameter
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 import xacro
 
 from dual_crx_control.interpolation import gate as g
@@ -201,8 +203,16 @@ def run(node, q_measured=None, ticks=1, **kw):
         node.tick()
 
 
-def target(node, q):
-    node.target(JointState(name=JOINT_NAMES[SIDE], position=list(q)))
+def target(node, q, velocities=None, accelerations=None, stamp=None):
+    point = JointTrajectoryPoint(positions=list(q))
+    if velocities is not None:
+        point.velocities = list(velocities)
+    if accelerations is not None:
+        point.accelerations = list(accelerations)
+    message = JointTrajectory(joint_names=JOINT_NAMES[SIDE], points=[point])
+    if stamp is not None:
+        message.header.stamp = stamp
+    node.target(message)
 
 
 HOME = np.array([0., .5, -.5, 0., 1., 0.])
@@ -368,6 +378,63 @@ def test_out_of_limit_target_rejected(make_node):
     good[0] = upper[0] - 2 * g.LIMIT_MARGIN_RAD
     target(node, good)
     assert node.publishing()
+
+
+def test_target_in_motion_is_rejected_when_its_brake_would_cross_a_limit(make_node):
+    node = make_node('ruckig')
+    run(node, HOME)
+    lower, upper = node.gate.limits[SIDE]
+    near = HOME.copy()
+    near[0] = upper[0] - 3 * g.LIMIT_MARGIN_RAD             # the position alone is allowed
+    toward, away = np.zeros(6), np.zeros(6)
+    toward[0], away[0] = 1., -1.                            # 1 rad/s brakes over ~0.1 rad
+    target(node, near, toward)
+    assert not node.publishing()
+    target(node, near, away)
+    assert node.publishing()
+
+
+def test_target_in_motion_brakes_after_the_timeout(make_node):
+    node = make_node('ruckig')
+    run(node, HOME)
+    speed, v = .2, np.zeros(6)
+    v[0] = speed
+    goal = HOME.copy()
+    for k in range(25):                                     # 0.5 s ramp at 50 Hz, then the sender stops
+        goal = HOME.copy()
+        goal[0] += speed * k * .02
+        target(node, goal, v, np.zeros(6))
+        run(node, ticks=10)
+    run(node, ticks=int(node.ruckig_target_timeout / .002) + 300)
+    q = np.array(node.sent)
+    stopped = q[-300 - int(node.ruckig_target_timeout / .002):, 0]
+    assert q[-1][0] > goal[0]                               # passed the last target, did not come back
+    assert np.all(np.diff(stopped) >= -1e-12)
+    np.testing.assert_allclose(q[-1], q[-2], atol=1e-12)    # at rest
+    assert node.state == 'ACTIVE'
+
+
+def test_stamped_targets_are_timed_from_the_stamp_and_stale_ones_rejected(make_node):
+    node = make_node('ruckig')
+    run(node, HOME)
+    goal = HOME.copy()
+    goal[0] += 1e-6
+    clock = node.get_clock()
+
+    def stamp(age):
+        return (clock.now() - rclpy.duration.Duration(nanoseconds=int(age * 1e9))).to_msg()
+    target(node, goal, stamp=stamp(.5))                     # older than the timeout
+    target(node, goal, stamp=stamp(-.2))                    # sender clock ahead
+    assert not node.publishing()
+    target(node, goal, stamp=stamp(0.))
+    assert node.publishing()
+    # Due at stamp + 1/input_rate + allowance = 24 ms; a tiny move would otherwise take ~2 ms.
+    ticks = 0
+    while not (node.planner.finished() and node.sent and np.allclose(node.sent[-1], goal, atol=1e-12)):
+        run(node, ticks=1)
+        ticks += 1
+        assert ticks < 100
+    assert ticks * .002 == pytest.approx(1 / 50 + node.ruckig_latency_allowance, abs=.0041)
 
 
 def test_output_step_is_limited(make_node):

@@ -92,14 +92,21 @@ Also: 8 Hz force filter, 100 Hz control (keep launch `input_rate_hz:=100.0`),
 
 ## External teleoperation
 
-Any program can drive the arms by publishing `sensor_msgs/msg/JointState` to
-`/crx5ia/joint_targets`:
+Any program can drive the arms by publishing `trajectory_msgs/msg/JointTrajectory`
+with exactly one point to `/crx5ia/joint_targets`:
 
 - Joint names `left_J1`…`left_J6`, `right_J1`…`right_J6`, radians.
 - One complete arm, or both arms, per message.
-- The interpolator holds the last target until a new one arrives.
-- Optional `velocity` (same order as `position`) is used by
-  `ruckig_target_mode:=stream`, ignored otherwise.
+- `positions` only: the arm comes to rest at each target and holds the last one.
+- Optional `velocities`, and optional `accelerations` (only together with
+  velocities), same order as `positions`. Ruckig then passes each target in that
+  state and brakes to rest if no new target follows within the timeout. Send exact
+  derivatives of your trajectory, and send accelerations whenever you send velocities
+  ([interpolation_methods.md](../reference/interpolation_methods.md#ruckig-target-states)).
+- Set `header.stamp` to the send time (same clock as this machine): each target is
+  then due one input period + 4 ms after it, independent of transport jitter. Needed
+  for smooth motion with velocities. Stamps older than the timeout are rejected.
+  `effort` must be empty; `time_from_start` is not used.
 - Measured feedback: `/crx5ia/joint_states`.
 
 Set `input_rate_hz` to your publishing rate. See [ros_topics.md](../reference/ros_topics.md)

@@ -131,7 +131,7 @@ The launch checks the controller's payload schedule against
 | Cartesian sine / circle | `cartesian_sine.py`, `cartesian_circle.py`, `facing_circle.py` | [Motion scripts](docs/usage/motion_scripts.md) |
 | Keyboard jogging | launch with `method:=quintic`, then `keyboard_control.py` | [Interactive control](docs/usage/interactive_control.md) |
 | Hand guiding GUI | `admittance_hand_guiding.py` | [Interactive control](docs/usage/interactive_control.md) |
-| External teleoperation | publish `JointState` to `/crx5ia/joint_targets` | [Interactive control](docs/usage/interactive_control.md) |
+| External teleoperation | publish a one-point `JointTrajectory` to `/crx5ia/joint_targets` | [Interactive control](docs/usage/interactive_control.md) |
 | One arm only | `single_arm.launch.py prefix:=left_` | [Launch files](docs/usage/launch_files.md) |
 | Live force plot | `live_wrench.py` | [Recordings and reports](docs/usage/recordings_and_reports.md) |
 
