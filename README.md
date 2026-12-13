@@ -745,7 +745,7 @@ ros2 topic echo /crx5ia/right/joint_states --once
 
 ## Development and advanced tools
 
-The main directories are `launch/` for startup configuration, `config/` for controller and trajectory parameters, `scripts/` for executable entry points, `src/dual_crx_control/` for reusable implementations, `test/` for automated tests, and `tools/` for offline and mock development utilities. Tests are offline or software-mock only and never connect to a robot; launch-level mock tests are opt-in through environment variables.
+The main directories are `launch/` for startup configuration, `config/` for controller and trajectory parameters, `scripts/` for executable entry points (installed for `ros2 run`, except `scripts/dev/`, which holds source-only offline and mock development utilities), `src/dual_crx_control/` for reusable implementations, and `test/` for automated tests. Tests are offline or software-mock only and never connect to a robot; launch-level mock tests are opt-in through environment variables.
 
 After building, run package tests from the workspace root:
 
@@ -758,10 +758,10 @@ Run the following tools from the **package root**, after sourcing ROS and the bu
 
 ```bash
 # Software-only integration scenarios; no FANUC hardware driver is started.
-ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 tools/smoke_motion.py
+ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 scripts/dev/smoke_motion.py
 
 # Show options for offline facing-circle placement search; no motion is published.
-python3 tools/search_facing_circle.py --help
+python3 scripts/dev/search_facing_circle.py --help
 ```
 
 [scripts/setup/calibrate_arm_bases.py](scripts/setup/calibrate_arm_bases.py) estimates the right base placement relative to the left from paired TCP measurements. Replace its example measurement points before use. It prints the transform and fit errors without modifying the model.

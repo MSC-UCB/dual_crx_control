@@ -187,17 +187,17 @@ Its phase-delay estimate includes feedback transport and is not a packet round t
 
 ## Development tools
 
-`tools/search_facing_circle.py` searches offline for well-conditioned facing-circle
+`scripts/dev/search_facing_circle.py` searches offline for well-conditioned facing-circle
 placements. It is source-only and is not installed as a ROS executable. From the
 repository root, after sourcing ROS and the built workspace:
 
 ```bash
-python3 tools/search_facing_circle.py --help
-python3 tools/search_facing_circle.py --gap 0.2   # -> runs/<time>_search_facing_circle/
+python3 scripts/dev/search_facing_circle.py --help
+python3 scripts/dev/search_facing_circle.py --gap 0.2   # -> runs/<time>_search_facing_circle/
 ```
 
 It writes a search report and suggested YAML settings without publishing motion.
-`test/dual_mock_robot.py` is also source-only. `tools/smoke_motion.py` starts it with
+`test/dual_mock_robot.py` is also source-only. `scripts/dev/smoke_motion.py` starts it with
 Python from the test directory and supplies a generated robot-description parameter file.
 
 ## Verification
@@ -206,7 +206,7 @@ Python from the test directory and supplies a generated robot-description parame
 After building and sourcing a fresh install, run the software-only ROS scenarios with:
 
 ```bash
-ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 tools/smoke_motion.py
+ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 scripts/dev/smoke_motion.py
 ```
 
 The smoke runner starts `dual_mock_robot.py` and the interpolation executable, exercises

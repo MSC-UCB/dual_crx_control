@@ -1,7 +1,7 @@
 """Run installed motion executables against the ideal ROS software mock.
 
 Source ROS and a freshly built workspace, then run:
-    ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 tools/smoke_motion.py
+    ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 scripts/dev/smoke_motion.py
 Outputs and subprocess logs go to runs/<time>_smoke_motion/. Never uses a hardware driver.
 """
 
@@ -68,7 +68,7 @@ def main():
         def launch(name, extra, *, source_tool=False):
             stream = (folder / f'{name}.log').open('w')
             streams.append(stream)
-            command = ([sys.executable, str(Path(__file__).resolve().parents[1] / 'test' / name)]
+            command = ([sys.executable, str(Path(__file__).resolve().parents[2] / 'test' / name)]
                        if source_tool else [str(executables / name)])
             process = subprocess.Popen([*command, *extra], env=env,
                                        stdout=stream, stderr=subprocess.STDOUT)

@@ -144,7 +144,7 @@ def main():
         fig.tight_layout()
         fig.savefig(args.output_dir / f'{case}.png', dpi=150)
         plt.close(fig)
-    source = Path(__file__).resolve().parents[1] / 'src/dual_crx_control/interpolation'
+    source = Path(__file__).resolve().parents[2] / 'src/dual_crx_control/interpolation'
     metadata = dict(dt=DT, limits=LIMITS.tolist(), seed=20260928,
                     source_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                    for p in (source/'quintic.py', source/'ruckig.py')},

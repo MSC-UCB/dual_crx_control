@@ -2,8 +2,8 @@
 """Offline, URDF-only search for well-conditioned facing circles. No ROS nodes.
 
 From the repository root, after building and sourcing ROS and the workspace:
-    python3 tools/search_facing_circle.py --help
-    python3 tools/search_facing_circle.py --gap 0.2
+    python3 scripts/dev/search_facing_circle.py --help
+    python3 scripts/dev/search_facing_circle.py --gap 0.2
 
 Uses the installed dual_crx_control URDF and left_/right_ joint prefixes.
 Writes search_report.json and facing_circle_mock.yaml to runs/<time>_search_facing_circle/
