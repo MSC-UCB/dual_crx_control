@@ -83,7 +83,8 @@ class QuinticInterpolation:
             raise ValueError('Quintic states must be finite six-joint vectors')
         return value.copy()
 
-    def target(self, commands, positions, velocities, timestamp=None):
+    def target(self, commands, positions, velocities, timestamp=None, target_velocities=None):
+        # target_velocities (upstream velocities) are not used by the quintic planner.
         if timestamp is not None and not np.isfinite(timestamp):
             raise ValueError('Quintic target timestamp must be finite')
         if not commands or any(s not in ('left', 'right') for s in commands):

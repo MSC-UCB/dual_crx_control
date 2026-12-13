@@ -25,48 +25,19 @@ install(PROGRAMS
   scripts/setup/move_to_default_pose.py
   scripts/setup/check_payload.py
   scripts/setup/check_hardware.py
+  scripts/setup/check_contact_stop.py
   scripts/teleop/keyboard_control.py
-  scripts/preplanned_trajectory/simple_motion.py
   scripts/preplanned_trajectory/joint_sine.py
+  scripts/preplanned_trajectory/joint_step.py
   scripts/preplanned_trajectory/cartesian_sine.py
   scripts/preplanned_trajectory/cartesian_circle.py
   scripts/preplanned_trajectory/facing_circle.py
   scripts/nodes/interpolation_node
   scripts/analysis/record_joint_streams.py
   scripts/analysis/analyze_latency.py
+  scripts/analysis/make_report.py
   DESTINATION lib/${PROJECT_NAME}
 )
-
-# Tests are kept locally and may be absent from a fresh checkout.
-if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cartesian.py")
-  find_package(ament_lint_auto REQUIRED)
-  find_package(ament_cmake_pytest REQUIRED)
-
-  ament_add_pytest_test(cartesian tests/test_cartesian.py
-    ENV PYTHONDONTWRITEBYTECODE=1 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-    TIMEOUT 60
-  )
-  ament_add_pytest_test(interpolation tests/test_interpolation.py TIMEOUT 30)
-  ament_add_pytest_test(ruckig tests/test_ruckig.py TIMEOUT 30)
-  ament_add_pytest_test(interpolation_node tests/test_interpolation_node.py TIMEOUT 120
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
-  ament_add_pytest_test(dual_test4_transport tests/test_dual_test4_transport.py TIMEOUT 30
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
-  ament_add_pytest_test(motion_routes tests/test_motion_routes.py TIMEOUT 60
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1)
-  ament_add_pytest_test(circle tests/test_circle.py
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST TIMEOUT 60)
-  ament_add_pytest_test(facing_circle tests/test_facing_circle.py TIMEOUT 60)
-  ament_add_pytest_test(latency tests/test_latency.py
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1 TIMEOUT 60)
-  ament_add_pytest_test(simple_motion tests/test_simple_motion.py
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1 TIMEOUT 90)
-
-  set(ament_cmake_copyright_FOUND TRUE)
-  set(ament_cmake_cpplint_FOUND TRUE)
-
-  ament_lint_auto_find_test_dependencies()
-endif()
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
@@ -89,6 +60,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(controller_limits test/test_controller_limits.py TIMEOUT 30)
   ament_add_pytest_test(payload_check test/test_payload_check.py TIMEOUT 60)
   ament_add_pytest_test(hardware_check test/test_hardware_check.py TIMEOUT 60)
+  ament_add_pytest_test(contact_stop_check test/test_contact_stop_check.py TIMEOUT 30)
   ament_add_pytest_test(runs test/test_runs.py TIMEOUT 30)
   ament_add_pytest_test(stream_recovery test/test_stream_recovery.py TIMEOUT 120
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
@@ -102,6 +74,10 @@ if(BUILD_TESTING)
     ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1)
   ament_add_pytest_test(motion_refactor test/test_motion_refactor.py TIMEOUT 60
     ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=/tmp/dual_crx_matplotlib)
+  ament_add_pytest_test(profiles test/test_profiles.py TIMEOUT 30)
+  ament_add_pytest_test(joint_tests test/test_joint_tests.py TIMEOUT 60
+    ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=/tmp/dual_crx_matplotlib)
+  ament_add_pytest_test(report test/test_report.py TIMEOUT 60)
 endif()
 
 install(
@@ -110,6 +86,7 @@ install(
     urdf
     rviz
     config
+    templates
   DESTINATION share/${PROJECT_NAME}
   PATTERN "__pycache__" EXCLUDE
 )

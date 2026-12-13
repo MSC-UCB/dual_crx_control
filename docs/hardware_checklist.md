@@ -104,12 +104,24 @@ ros2 run dual_crx_control joint_sine.py --arms left --joint 1 --amplitude-deg 1 
   --period 4 --duration 8 --rate 100      # press ENTER when prompted
 ```
 
-Repeat with `--arms right`, and with other joints if needed. Each run saves
-`joints.csv` and six-joint plots to `runs/<time>_joint_sine/`.
+Repeat with `--arms right`, and with other joints if needed. Each run saves its
+recordings and `report.html` to `runs/<time>_joint_sine/`; open the report in a browser.
 
-Pass: the run finishes without the interpolator leaving `ACTIVE`, the limiter
-stays `ARMED`, the arm returns to its start, and in the plots feedback follows the
-target smoothly with no overshoot or oscillation.
+Pass: the report verdict is 通过 (pass): the interpolator never left `ACTIVE`, the
+limiter stayed `ARMED`, no controller alarm, the arm returned to its start, and
+feedback follows the target smoothly with no overshoot or oscillation.
+
+To check sudden starts and stops (for example after changing the acceleration or jerk
+limits), use the step test, starting small and increasing the step one run at a time:
+
+```bash
+ros2 run dual_crx_control joint_step.py --arms left --joint 1 --step-deg 0.5 \
+  --hold 2 --repeats 3 --rate 100
+```
+
+Its report lists each step's delay, rise time, overshoot, peak acceleration and peak
+force. Stop increasing the step once the peak force approaches the 20 N limiter
+threshold; free motion alone can trip it.
 
 ## 5. Tracking delay (offline)
 
@@ -133,6 +145,22 @@ Only when these are what changed, and only with the E-stop at hand:
   [Collision force stop](../README.md#collision-force-stop).
 - Stream recovery (`auto_recover:=true`): enable and disable the teach pendant,
   reset, and expect the gate to return to `ACTIVE`. See [motion_gate.md](motion_gate.md).
+- FANUC DCS contact stop (pendant: DCS > Collaborative robot): measure the force at
+  which it triggers. With the read-only launch from step 1 (nothing can move the arm):
+
+  ```bash
+  ros2 run dual_crx_control check_contact_stop.py --arms left --limit-n <pendant limit N>
+  ```
+
+  Keep the arm untouched for the 1 s baseline, then push it by hand, slowly
+  increasing the force, until `contact_stop_mode` goes SAFE -> STOP; release, wait
+  for SAFE, repeat; `Ctrl+C` ends. Push at the same point in the same direction each
+  time: CRX computes the external force from the joint torques, so the contact point
+  changes the result. The script only subscribes. Each trigger prints the force
+  estimate (driver wrench, flange frame) just before STOP, the peak before it and
+  8 Hz / 4 Hz low-pass values; `runs/<time>_check_contact_stop/` gets wrench.csv,
+  events.csv, summary.json, summary.txt and force.png. It exits 2 if the contact stop
+  is not enabled (DSBL/NONE).
 
 ## Starting a launch from a script or agent
 

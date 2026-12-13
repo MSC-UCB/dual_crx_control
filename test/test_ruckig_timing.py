@@ -230,8 +230,8 @@ def test_stop_and_stream_timeout_ignore_the_minimum_duration():
         assert t - start < .3, 'the timeout hold must not wait for the minimum duration'
 
 
-def test_limits_argument_raises_the_acceleration_bound():
-    limits = planning_limits(.8)
+def test_limits_argument_lowers_the_acceleration_bound():
+    limits = planning_limits(.5, .5)
     planner = RuckigInterpolation(DT, limits=limits)
     zero = {'left': np.zeros(6)}
     q = np.zeros(6); q[0] = .5
@@ -242,11 +242,12 @@ def test_limits_argument_raises_the_acceleration_bound():
         peak = max(peak, abs(planner.acceleration['left'][0]))
         if planner.finished():
             break
-    assert MAX_ACCELERATION[0] < peak <= limits[1][0] + 1e-9
+    assert .99 * limits[1][0] < peak <= limits[1][0] + 1e-9
+    assert peak < MAX_ACCELERATION[0]
 
 
 def test_split_limits_bound_acceleration_and_jerk_separately():
-    limits = planning_limits(1 / 3, .8)
+    limits = planning_limits(acceleration_fraction=1 / 3, jerk_fraction=.8)
     planner = RuckigInterpolation(DT, limits=limits)
     zero = {'left': np.zeros(6)}
     q = np.zeros(6); q[0] = .5
@@ -260,10 +261,10 @@ def test_split_limits_bound_acceleration_and_jerk_separately():
         previous = a
         if planner.finished():
             break
-    # Acceleration stays at the 1/3 bound; jerk uses more than the 1/3 bound allows.
-    assert peak_a <= MAX_ACCELERATION[0] + 1e-9
-    assert peak_a > .99 * MAX_ACCELERATION[0]
-    assert MAX_JERK[0] < peak_j <= limits[2][0] * (1 + 1e-6)
+    # Each derivative reaches its own bound and stays below the default (full) limits.
+    assert .99 * limits[1][0] < peak_a <= limits[1][0] + 1e-9 < MAX_ACCELERATION[0]
+    assert .99 * limits[2][0] < peak_j <= limits[2][0] * (1 + 1e-6)
+    assert peak_j < MAX_JERK[0]
 
 
 @pytest.mark.parametrize('mode', ['waypoint', 'stream'])
@@ -283,3 +284,74 @@ def test_resting_output_equals_the_target_exactly(mode):
         out = planner.step(timestamp=t)['left']
     out = planner.step(timestamp=t + DT)['left']
     assert np.array_equal(out, q)
+
+
+def _stream_sine_lag(send_velocity, rate=100, jerk_fraction=1.):
+    """Lag [s] and peak deviation [rad] of the stream-mode output behind a 5 deg / 1.2 s sine."""
+    from dual_crx_control.interpolation.ruckig import planning_limits
+    amplitude, period = np.radians(5), 1.2
+    w = 2 * np.pi / period
+    published = np.arange(int(3.6 * rate)) / rate
+    ramp = np.clip(published / .6, 0, 1)
+    reference = amplitude * np.sin(w * published) * ramp
+    speed = amplitude * (w * np.cos(w * published) * ramp + np.sin(w * published) * (published < .6) / .6)
+    generator = RuckigInterpolation(DT, mode='stream', input_period=1 / rate, target_timeout=2 / rate,
+                                    limits=planning_limits(jerk_fraction=jerk_fraction))
+    zero = {'left': np.zeros(6)}
+    times, samples, k = [], [], 0
+    for tick in range(1, int(published[-1] / DT)):
+        now = tick * DT
+        while k < published.size and published[k] <= now:
+            target, velocity = np.zeros(6), np.zeros(6)
+            target[0], velocity[0] = reference[k], speed[k]
+            generator.target({'left': target}, zero, zero, timestamp=published[k],
+                             target_velocities={'left': velocity} if send_velocity else None)
+            k += 1
+        times.append(now)
+        samples.append(generator.step(timestamp=now)['left'][0])
+    times, samples = np.array(times), np.array(samples)
+    steady = times > 1.
+    lag = min(np.arange(0, .2, .001), key=lambda d: np.mean(
+        (np.interp(times[steady] - d, published, reference) - samples[steady]) ** 2))
+    deviation = samples[steady] - np.interp(times[steady] - lag, published, reference)
+    return lag, np.abs(deviation).max()
+
+
+def test_stream_mode_uses_given_target_velocities():
+    # Full jerk: the exact velocity removes the half-period lag of the difference estimate.
+    estimated, given = _stream_sine_lag(False), _stream_sine_lag(True)
+    assert given[0] < estimated[0] and given[0] < .02 and np.degrees(given[1]) < .15
+    # Jerk 1/3: the zero target acceleration at every target dominates; both are ~50 ms.
+    estimated, given = _stream_sine_lag(False, jerk_fraction=1 / 3), _stream_sine_lag(True, jerk_fraction=1 / 3)
+    assert abs(given[0] - estimated[0]) < .005 and given[0] < .06
+
+
+def test_waypoint_mode_ignores_target_velocities_and_bad_velocities_are_rejected():
+    zero = {'left': np.zeros(6)}
+    target = np.zeros(6)
+    target[0] = .01
+    runs = []
+    for velocities in (None, {'left': np.full(6, .5)}):
+        generator = RuckigInterpolation(DT, mode='waypoint')
+        generator.target({'left': target}, zero, zero, timestamp=0., target_velocities=velocities)
+        runs.append([generator.step(timestamp=i * DT)['left'][0] for i in range(1, 50)])
+    assert runs[0] == runs[1]
+    generator = RuckigInterpolation(DT, mode='stream', input_period=.01)
+    with pytest.raises(ValueError):
+        generator.target({'left': target}, zero, zero, timestamp=0., target_velocities={'left': np.full(6, np.nan)})
+
+
+def test_target_message_velocities_are_optional_and_validated():
+    from sensor_msgs.msg import JointState
+    from dual_crx_control.interpolation.node import joint_target_velocities, joint_targets
+    from dual_crx_control.robot.joint_config import JOINT_NAMES
+    names = JOINT_NAMES['left']
+    message = JointState(name=names, position=[0.] * 6)
+    assert joint_target_velocities(message) is None
+    message.velocity = [.1, 0., 0., 0., 0., -.2]
+    assert set(joint_targets(message)) == {'left'}
+    assert joint_target_velocities(message)['left'].tolist() == [.1, 0., 0., 0., 0., -.2]
+    for bad in ([.1] * 5, [float('nan')] * 6):
+        message.velocity = bad
+        with pytest.raises(ValueError):
+            joint_target_velocities(message)

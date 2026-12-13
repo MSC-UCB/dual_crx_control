@@ -30,15 +30,28 @@ class JointTargetClient:
         return (self.publisher.get_subscription_count() > 0
                 and self.interpolation_state.split(':', 1)[0] == 'ACTIVE')
 
-    def publish(self, commands):
+    def publish(self, commands, velocities=None):
+        """Publish one joint target; optional velocities [rad/s] go in JointState.velocity.
+
+        Only the Ruckig stream mode uses them (instead of its own estimate from
+        consecutive targets); other modes ignore them.
+        """
         if set(commands) != set(self.arms):
             raise ValueError('joint target must include all configured arms together')
         values = {s: np.asarray(commands[s], float) for s in self.arms}
         if any(q.shape != (6,) or not np.isfinite(q).all() for q in values.values()):
             raise ValueError('each arm requires six finite joint positions')
-        self.publisher.publish(JointState(
+        message = JointState(
             name=sum((JOINT_NAMES[s] for s in self.arms), []),
-            position=np.concatenate([values[s] for s in self.arms]).tolist()))
+            position=np.concatenate([values[s] for s in self.arms]).tolist())
+        if velocities is not None:
+            if set(velocities) != set(self.arms):
+                raise ValueError('joint target velocities must include all configured arms together')
+            speeds = {s: np.asarray(velocities[s], float) for s in self.arms}
+            if any(v.shape != (6,) or not np.isfinite(v).all() for v in speeds.values()):
+                raise ValueError('each arm requires six finite joint velocities')
+            message.velocity = np.concatenate([speeds[s] for s in self.arms]).tolist()
+        self.publisher.publish(message)
 
     def arm_publisher(self, namespace):
         return ArmTargetPublisher(self, canonical_side(namespace))

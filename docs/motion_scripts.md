@@ -15,16 +15,18 @@ scripts/
     move_to_default_pose.py
     check_payload.py
     check_hardware.py       # read-only status check, see hardware_checklist.md
+    check_contact_stop.py   # force at which the DCS contact stop triggers (push by hand)
     calibrate_arm_bases.py
-  preplanned_trajectory/
-    simple_motion.py
+  preplanned_trajectory/  # test trajectories; joint ones share motion/joint_test.py
     joint_sine.py
+    joint_step.py
     cartesian_sine.py
     cartesian_circle.py
     facing_circle.py
   analysis/
     record_joint_streams.py
     analyze_latency.py
+    make_report.py          # summary.json / report.html for joint test runs
 ```
 
 CMake installs all entry points except `calibrate_arm_bases.py` into
@@ -39,8 +41,8 @@ Reusable implementation lives under `src/dual_crx_control/`:
 | --- | --- |
 | `robot` | Joint conventions and feedback ordering, robot descriptions, FK/Jacobians and IK |
 | `interpolation` | Joint-target clients, interpolation node and interpolation backends |
-| `motion` | Motion controllers, startup approaches and circular trajectories |
-| `analysis` | Joint/TCP recording, plotting and latency analysis |
+| `motion` | Motion controllers, joint test base and profiles, startup approaches and circular trajectories |
+| `analysis` | Joint/TCP recording, plotting, latency analysis and HTML test reports |
 | `teleop` | Interactive keyboard control |
 
 Shared imports now use these packages, e.g. `dual_crx_control.robot.joint_config`
@@ -60,6 +62,7 @@ In another terminal, choose one motion:
 
 ```bash
 ros2 run dual_crx_control joint_sine.py --arms left right --joint 1 --amplitude-deg 1 --period 4 --duration 20 --rate 50
+ros2 run dual_crx_control joint_step.py --arms left --joint 1 --step-deg 1 --hold 2 --repeats 3 --rate 50
 ros2 run dual_crx_control cartesian_sine.py --axis x --amplitude-m 0.02 --period 4 --cycles 2 --rate 50
 ros2 run dual_crx_control cartesian_circle.py --plane xy --radius-m 0.02 --direction ccw --period 8 --cycles 1 --rate 50
 ros2 run dual_crx_control facing_circle.py --plane xz --radius-m 0.1 --direction cw --period 3 --cycles 10 --rate 50
@@ -80,43 +83,52 @@ Each script has an English header with complete examples and a `--help` command.
 | `dual_test_5_cartesion_sychro_motion.py` | `cartesian_sine.py` |
 | `dual_test_6_cartesian_circle_motion.py` | `cartesian_circle.py` |
 | `dual_test_7_cartesian_facing_circle_motion.py` | `facing_circle.py` |
+| `simple_motion.py` (removed 2026-12-12) | `joint_step.py` for the two-position test; `move_to_default_pose.py` for the move to the initial pose |
 
-`simple_motion.py` remains the two-position joint motion tool.
 Old executable names are no longer installed; use a fresh
 build/install directory when checking a release so stale scripts cannot mask migration errors.
 The Python package `motion` has moved to `dual_crx_control.motion`.
 
-### Joint sine
+### Joint test trajectories
 
-The merged tool defaults to both arms. Numeric defaults are preserved: J1, 20 deg
-amplitude, 4 s period, 10 s sine duration, 1 s initial hold, 1 s amplitude ramp, 50 Hz.
-It uses current measured joints as the center, without moving to a home pose.
+`joint_sine.py` and `joint_step.py` share one base (`motion/joint_test.py`) and one
+profile library (`motion/profiles.py`, pure functions of time with unit tests in
+`test/test_profiles.py`). New joint test trajectories belong there: add a profile
+function with a test that checks how it starts and ends, and a thin entry script in
+`scripts/preplanned_trajectory/`.
 
-- `--arms left`, `--arms right`, or `--arms left right` replaces old namespace options.
-- `--duration` replaces `--time` (the latter is accepted as an alias).
-- `--amplitude-deg` replaces `--amplitude` (also retained as an alias).
-- `--continuous` is mutually exclusive with `--duration` and ends on Ctrl+C.
-- Finite single-arm motion preserves the direct return to the start and `100/rate`
-  seconds of final hold. Use `--return-mode smooth` to select a smooth return instead.
-- Finite dual-arm motion preserves the quintic return lasting `max(ramp-time, 1)`
-  seconds, followed by 0.2 s hold. `--return-duration` and `--final-hold` are configurable.
-- Ctrl+C stops sending targets immediately, without an automatic return. The interpolation
-  node continues holding its last accepted target.
-- Press ENTER to confirm startup, or explicitly pass `--yes` for automated mock runs.
-- `--plot-file` still provides an optional selected-joint response plot;
-  `--show-plot` displays figures interactively. Standard per-arm plots are always saved.
-- `--latency-csv` retains optional bounded event tracing, including `generated`, `target`,
-  `target_publish_return`, interpolated `command`, and `feedback`.
+Both start from the current measured joints, without moving to a home pose, and accept
+`--arms`, `--joint`, `--rate`, `--initial-hold` (1 s), `--final-hold` (0.5 s),
+`--output-dir`, `--no-report` and `--yes`. Each run writes `run.json`, `joints.csv`,
+`wrench.csv`, `events.csv`, six-joint PNGs, `summary.json` and `report.html`
+(see the README, "Recording and analysis").
+
+**Joint sine** is smooth at both ends: the amplitude ramps up over `--ramp-time`
+(1 s) and back down over the last `--ramp-time` of `--duration`, so position, velocity
+and acceleration start and end at zero and a finite run ends exactly at its start pose.
+Defaults: both arms, J1, 20 deg amplitude, 4 s period, 10 s duration including both
+ramps, 50 Hz. `--duration` must be at least twice `--ramp-time`. `--continuous` runs
+until Ctrl+C. The first Ctrl+C ramps down to the start over `--ramp-time`; a second
+Ctrl+C stops sending at once. `--plot-file`, `--show-plot` and `--latency-csv` are
+unchanged. Changed on 2026-12-12: `--return-mode` and `--return-duration` were removed
+(the old single-arm default jumped straight back to the start, which tripped the force
+limiter with the full acceleration limits).
+
+**Joint step** tests sudden starts and stops on purpose: it steps one joint by
+`--step-deg` and back, `--repeats` times (3), holding each level for `--hold` seconds
+(2), and ends at the start pose. `|--step-deg|` above 5 deg needs `--allow-large-step`.
+Ctrl+C stops sending at once. The report adds a per-step table with the 50 % delay,
+10–90 % rise time, overshoot, peak interpolated acceleration and peak force.
 
 ### Shared initial pose
 
 Edit `config/initial_pose.yaml` for both arms, in ROS / URDF degrees ordered J1–J6.
-This controls `simple_motion.py`, the three Cartesian entrypoints,
+This controls the three Cartesian entrypoints,
 `move_to_default_pose.py`, canonical launch mock state and `test/dual_mock_robot.py`.
 FANUC pendant J3 differs: `J3_ROS = J3_pendant + J2_pendant`.
 
 `mock:=false` returns the driver description without injecting initial positions;
-launching it does not command a move to this pose. `joint_sine.py` continues to
+launching it does not command a move to this pose. `joint_sine.py` and `joint_step.py` continue to
 start from measured joints. Restart consumers after editing the YAML; there is no
 live reload during a trajectory. Cartesian `--left-initial-deg` and
 `--right-initial-deg` / ROS parameter overrides remain available for individual runs.

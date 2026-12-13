@@ -29,10 +29,11 @@ Main arguments and defaults:
     Its target timeout returns to hold after a dropout.
     In both Ruckig modes a new target arrives no earlier than 1/input_rate_hz after it
     is planned, or as soon as the limits allow when that is later.
-    limit_fraction:=0.3333: acceleration and jerk limits for ruckig and quintic as a
-    fraction of the controller J519 table (most conservative bin); at most 0.8.
-    acceleration_limit_fraction:=/jerk_limit_fraction:= override it for one
-    derivative (0 = use limit_fraction); latency depends mostly on the jerk limit.
+    acceleration_limit_fraction:=1.0 / jerk_limit_fraction:=0.333: acceleration and
+    jerk limits for ruckig and quintic, each as a fraction (0 < f <= 1) of its own
+    controller J519 table (full payload, most conservative bin). 1.0 is the Stream
+    Motion alarm threshold. Latency depends mostly on the jerk limit; jerk above
+    ~0.4 excites arm vibration (overshoot, force spikes, DCS contact stops).
     method:=quintic spreads a zero-terminal-velocity/acceleration transition over
     one nominal input period, extending it when derivative limits require more time.
     It preserves planned q/v/a on retarget; Ruckig mode/timeout arguments do not apply.
@@ -49,8 +50,8 @@ Payload (mock:=false only): before connecting, the launch checks that the contro
     payload schedule matches config/payload.yaml and exits on mismatch
     (payload_schedule:=N to override the number, payload_check:=false to skip).
 This launch starts the control stack. Run a motion script in another terminal, e.g.:
-    ros2 run dual_crx_control simple_motion.py --joint 1 --range-deg 1.5 --hold 2 --duration 20 --rate 50
-simple_motion.py records its own CSV and generates left/right plots on completion or Ctrl+C.
+    ros2 run dual_crx_control joint_sine.py --arms left --joint 1 --amplitude-deg 1 --period 4 --duration 10 --rate 50
+Joint test scripts write their recordings and an HTML report to runs/<time>_<script>/.
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler
@@ -163,7 +164,6 @@ def launch_setup(context):
             "input_rate_hz": ParameterValue(LaunchConfiguration("input_rate_hz"), value_type=float),
             "method": LaunchConfiguration("method"),
             "ruckig_target_mode": LaunchConfiguration("ruckig_target_mode"),
-            "limit_fraction": ParameterValue(LaunchConfiguration("limit_fraction"), value_type=float),
             "acceleration_limit_fraction": ParameterValue(
                 LaunchConfiguration("acceleration_limit_fraction"), value_type=float),
             "jerk_limit_fraction": ParameterValue(LaunchConfiguration("jerk_limit_fraction"), value_type=float),
@@ -275,12 +275,10 @@ def generate_launch_description():
         DeclareLaunchArgument("ruckig_target_mode", default_value="waypoint",
                               choices=["waypoint", "stream"],
                               description="Ruckig target semantics: waypoint (to rest at each target) or stream (pass through with estimated velocity)"),
-        DeclareLaunchArgument("limit_fraction", default_value="0.3333333333333333",
-                              description="Acceleration/jerk limits as a fraction of the controller J519 table (0 < f <= 0.8)"),
-        DeclareLaunchArgument("acceleration_limit_fraction", default_value="0.0",
-                              description="Override limit_fraction for acceleration only (0 = use limit_fraction)"),
-        DeclareLaunchArgument("jerk_limit_fraction", default_value="0.0",
-                              description="Override limit_fraction for jerk only (0 = use limit_fraction)"),
+        DeclareLaunchArgument("acceleration_limit_fraction", default_value="1.0",
+                              description="Acceleration limit as a fraction of the controller J519 acceleration table (0 < f <= 1)"),
+        DeclareLaunchArgument("jerk_limit_fraction", default_value="0.333",
+                              description="Jerk limit as a fraction of the controller J519 jerk table (0 < f <= 1)"),
         DeclareLaunchArgument("ruckig_target_timeout", default_value="0.2",
                               description="Seconds without a stream target before hold"),
         OpaqueFunction(function=launch_setup),

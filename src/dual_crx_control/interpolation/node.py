@@ -60,6 +60,20 @@ def joint_targets(message):
     return {s: np.array([values[n] for n in JOINT_NAMES[s]]) for s in arms}
 
 
+def joint_target_velocities(message):
+    """Optional target velocities in the same message, ordered like joint_targets(); None when absent."""
+    if len(message.velocity) == 0:
+        return None
+    names = list(message.name)
+    if len(message.velocity) != len(names):
+        raise ValueError('target velocities must match the joint names')
+    if not np.isfinite(message.velocity).all():
+        raise ValueError('target velocities must be finite')
+    values = dict(zip(names, message.velocity))
+    arms = tuple(s for s in SIDES if set(JOINT_NAMES[s]).issubset(names))
+    return {s: np.array([values[n] for n in JOINT_NAMES[s]]) for s in arms}
+
+
 class InterpolationNode(Node):
     def __init__(self, **kwargs):
         super().__init__('joint_interpolation', **kwargs)
@@ -80,14 +94,12 @@ class InterpolationNode(Node):
         require_limiter = self.declare_parameter('require_limiter', True, read_only).value
         require_controller = self.declare_parameter('require_controller', True, read_only).value
         tolerance = self.declare_parameter('tracking_tolerance_deg', DEFAULT_TOLERANCE_DEG, read_only).value
-        from dual_crx_control.interpolation.ruckig import CONTROLLER_LIMIT_FRACTION, planning_limits
-        limit_fraction = float(self.declare_parameter(
-            'limit_fraction', CONTROLLER_LIMIT_FRACTION, read_only).value)
-        # 0 = use limit_fraction for that derivative.
+        from dual_crx_control.interpolation.ruckig import (
+            DEFAULT_ACCELERATION_LIMIT_FRACTION, DEFAULT_JERK_LIMIT_FRACTION, planning_limits)
         self.acceleration_fraction = float(self.declare_parameter(
-            'acceleration_limit_fraction', 0., read_only).value) or limit_fraction
+            'acceleration_limit_fraction', DEFAULT_ACCELERATION_LIMIT_FRACTION, read_only).value)
         self.jerk_fraction = float(self.declare_parameter(
-            'jerk_limit_fraction', 0., read_only).value) or limit_fraction
+            'jerk_limit_fraction', DEFAULT_JERK_LIMIT_FRACTION, read_only).value)
         self.limits = planning_limits(self.acceleration_fraction, self.jerk_fraction)
         fractions = (f'acceleration {self.acceleration_fraction:.3g}, jerk {self.jerk_fraction:.3g} '
                      'of controller J519 limits')
@@ -217,13 +229,14 @@ class InterpolationNode(Node):
             if not set(commands).issubset(self.active_arms):
                 raise ValueError('target includes an inactive arm')
             check_target_limits(commands, self.gate.limits)
-            self.accept(commands)
+            self.accept(commands, joint_target_velocities(msg))
         except (ValueError, TypeError) as exc:
             self.get_logger().warning(f'Joint target rejected: {exc}', throttle_duration_sec=2.)
 
-    def accept(self, commands):
+    def accept(self, commands, target_velocities=None):
         if self.planner is not None:
-            self.planner.target(commands, self.positions, self.velocities, timestamp=time.monotonic())
+            self.planner.target(commands, self.positions, self.velocities, timestamp=time.monotonic(),
+                                target_velocities=target_velocities)
             return
         now = time.monotonic()
         segments = {}

@@ -1,8 +1,6 @@
 """Offline motion checks using installed ROS Python/KDL libraries; no nodes."""
 
-import importlib.util
 from pathlib import Path
-from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -26,28 +24,6 @@ def test_cartesian_initial_override_preserved():
     for kind in ('cartesian_sine', 'cartesian_circle', 'facing_circle'):
         params = parse_parameters(kind, ['--left-initial-deg', '1', '2', '3', '4', '5', '6'])
         assert {p.name: p.value for p in params} == {'left_initial_deg': [1., 2., 3., 4., 5., 6.]}
-
-
-def test_simple_motion_approaches_config_before_oscillating():
-    spec = importlib.util.spec_from_file_location('simple_motion_pose_test',
-        ROOT / 'scripts/preplanned_trajectory/simple_motion.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    home = load_initial_radians()
-    starts = {s: [v + .1 for v in q] for s, q in home.items()}
-    node = Mock(args=module.parse_args(['--startup-duration', '2']), states=starts,
-                done=False, startup_at=None, started_at=None)
-    node.target_client.available.return_value = True
-    with patch.object(module.time, 'monotonic', return_value=10.) as clock:
-        module.SimpleMotion.tick(node)
-        assert node.endpoints[0] == home['left'] + home['right']
-        clock.return_value = 12.
-        module.SimpleMotion.tick(node)
-        assert node.started_at is None
-        assert node.publish_target.call_args.args[0] == home['left'] + home['right']
-        node.states = home
-        module.SimpleMotion.tick(node)
-        assert node.started_at == 12.
 
 
 @pytest.mark.parametrize('center,gap,period,max_velocity', [

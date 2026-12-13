@@ -22,6 +22,7 @@ from dual_crx_control.interpolation.client import JointTargetClient
 from dual_crx_control.analysis.motion_recording import JointRecording, MotionRecording
 from dual_crx_control.robot.joint_config import (
     INTERPOLATED_COMMANDS_TOPIC, ROBOT_DESCRIPTION_TOPIC, arm_topic, declare_active_arms)
+from dual_crx_control.motion.profiles import sine_offset
 
 
 class DualCartesianController(Node):
@@ -333,13 +334,8 @@ class DualCartesianController(Node):
     def trajectory_offset(self, elapsed):
         p = self.settings
         duration = p['cycles'] * p['period'] if p['cycles'] else math.inf
-        blend = min(elapsed / p['ramp_time'], 1.) if p['ramp_time'] else 1.
-        blend = blend**3 * (10. + blend * (-15. + 6. * blend))
-        if p['cycles']:
-            remaining = min(max((duration - elapsed) / p['ramp_time'], 0.), 1.)
-            blend *= remaining**3 * (10. + remaining * (-15. + 6. * remaining))
         offset = np.zeros(3)
-        offset[self.axis] = p['amplitude'] * blend * math.sin(2. * math.pi * elapsed / p['period'])
+        offset[self.axis] = sine_offset(elapsed, p['amplitude'], p['period'], duration, p['ramp_time'])
         return offset
 
     def publish_pair(self, commands):

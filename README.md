@@ -197,11 +197,11 @@ ros2 run dual_crx_control joint_sine.py \
   --period 4 --duration 10 --rate 50
 ```
 
-Press **Enter** when prompted. Both arms move J1 around their current measured positions with a 1-degree sine amplitude and a 4-second period. `--duration 10` specifies the sine-motion duration; initial hold, return, and final hold add to the total runtime.
+Press **Enter** when prompted. Both arms move J1 around their current measured positions with a 1-degree sine amplitude and a 4-second period. The amplitude ramps up over the first second and back down over the last second of `--duration 10`, so the motion starts and ends at rest and finishes exactly at the start pose; the initial and final holds add to the total runtime.
 
-When the motion finishes, the script saves joint CSV data and plots. The control system in terminal 1 stays running.
+When the motion finishes, the script saves its recordings and an HTML report (see [Recording and analysis](#recording-and-analysis)). The control system in terminal 1 stays running.
 
-To interrupt the motion, press `Ctrl+C` in terminal 2. The script stops sending targets and saves its recordings; the interpolator may finish the last accepted target before holding position. To end the mock session, then press `Ctrl+C` in terminal 1.
+To interrupt the motion, press `Ctrl+C` in terminal 2: the sine ramps down to the start pose over `--ramp-time`. A second `Ctrl+C` stops sending targets at once and the interpolator holds its last target. To end the mock session, then press `Ctrl+C` in terminal 1.
 
 Run only one control launch and one motion-command source for the same pair of arms. Both launch files refuse to start when a `controller_manager` for the same arm or the `joint_interpolation` node is already running on the ROS domain, for mock as well as physical launches; use a different `ROS_DOMAIN_ID` for a parallel mock. Stop the current command source before trying another mode below. If changing launch files or launch settings, stop the previous launch first.
 
@@ -495,11 +495,11 @@ retains its last target.
 Use these examples with the **50 Hz** launch from the quick start. Run one at a time.
 
 ```bash
-# Left-arm J1 sine motion; press Enter when prompted.
+# Left-arm J1 smooth sine motion; press Enter when prompted.
 ros2 run dual_crx_control joint_sine.py --arms left --joint 1 --amplitude-deg 1 --period 4 --duration 10 --rate 50
 
-# Both arms alternate between two joint positions, holding each for 2 seconds.
-ros2 run dual_crx_control simple_motion.py --joint 1 --range-deg 1 --hold 2 --duration 10 --rate 50
+# Left-arm J1 step test: +1 degree and back, 3 times, holding each level for 2 seconds.
+ros2 run dual_crx_control joint_step.py --arms left --joint 1 --step-deg 1 --hold 2 --repeats 3 --rate 50
 
 # Both TCPs oscillate along world X with 0.02 m amplitude for 2 cycles.
 ros2 run dual_crx_control cartesian_sine.py --axis x --amplitude-m 0.02 --period 4 --cycles 2 --rate 50
@@ -511,14 +511,14 @@ ros2 run dual_crx_control cartesian_circle.py --plane xy --radius-m 0.02 --direc
 ros2 run dual_crx_control facing_circle.py --plane xz --radius-m 0.1 --direction cw --period 3 --cycles 10 --rate 50
 ```
 
-`simple_motion.py` and the Cartesian scripts **start automatically when ready**. By default, they first approach the shared [config/initial_pose.yaml](config/initial_pose.yaml) positions:
+The Cartesian scripts **start automatically when ready**. By default, they first approach the shared [config/initial_pose.yaml](config/initial_pose.yaml) positions:
 
 | Arm | J1–J6, ROS / URDF degrees |
 | --- | --- |
 | Left | `0, 30, -30, 0, 60, 0` |
 | Right | `-90, -30, 210, 0, -60, 0` |
 
-A small trajectory amplitude therefore does not imply a small total move from the current pose. `joint_sine.py` instead uses the current measured joints as its center, without this initial-pose move. Its default amplitude is 20 degrees; explicitly set a small amplitude for initial trials, as in the examples.
+A small trajectory amplitude therefore does not imply a small total move from the current pose. `joint_sine.py` and `joint_step.py` instead start from the current measured joints, without this initial-pose move (use `move_to_default_pose.py` first if needed). The `joint_sine.py` default amplitude is 20 degrees; explicitly set a small amplitude for initial trials, as in the examples. `joint_sine.py` is smooth at both ends; sudden starts and stops are tested separately with `joint_step.py`, whose step size is limited to 5 degrees unless `--allow-large-step` is given.
 
 Use `--help` when you need the full argument list. The most common options are the motion amplitude or radius, period, duration/cycle count, selected arm, publishing rate, and output directory. Cartesian scripts also accept ROS parameters through `--ros-args -p` and parameter files. Explicit CLI options take precedence for the same parameter.
 
@@ -663,14 +663,25 @@ plans each target to rest; it tolerates noisy or stepwise targets and does not
 pass the last target when the stream stops. Stream mode passes through targets
 with a velocity equal to the step divided by a whole number of input periods, so
 set `input_rate_hz` to the publisher's rate; it lags less on clean streams but
-amplifies target noise and overshoots when the stream stops. For quintic,
+amplifies target noise and overshoots when the stream stops. A target may also
+carry the trajectory's own velocities in `JointState.velocity` (same joint order as
+`position`); stream mode then uses them instead of the estimate, and the other modes
+ignore them. `joint_sine.py --send-velocity` sends the sine's exact velocity. On
+hardware this removed the jitter of the estimate at jerk 1.0 (where estimated
+velocities made the arm track badly and once tripped the tracking fault), but at the
+default jerk 0.333 it gave no gain: Ruckig is still asked for zero acceleration at
+every target, which then dominates the lag. For quintic,
 `input_rate_hz` sets the nominal minimum transition time; derivative limits
-can extend that time. `limit_fraction` (default 1/3, at most 0.8) scales the
-Ruckig and quintic acceleration/jerk limits relative to the controller's J519
-Stream Motion table (full payload, most conservative bin);
-`acceleration_limit_fraction` and `jerk_limit_fraction` override it for one
-derivative (0, the default, means use `limit_fraction`). Tracking latency
-depends mostly on the jerk limit. Use `ros2 topic list`, `ros2 topic info <topic>`, and
+can extend that time. The Ruckig and quintic limits are one fixed set taken from
+the controller's J519 Stream Motion table (full payload, most conservative bin).
+`acceleration_limit_fraction` scales only the acceleration limit and
+`jerk_limit_fraction` only the jerk limit; they default to 1.0 and 0.333 and accept
+0 < f <= 1. The table is the Stream Motion alarm threshold, so 1.0 plans right up
+to it. Tracking latency depends mostly on the jerk limit. On hardware (left J1,
+2026-12-12) jerk 0.45 and above excited a ~10-14 Hz arm vibration: steps overshot,
+the force estimate spiked to 40-65 N and the DCS contact stop (150 N limit) tripped;
+0.35 and 0.4 were clean, so the default 0.333 keeps a margin. It costs about 40 ms
+of extra latency on continuous waypoint streams compared with 1.0. Use `ros2 topic list`, `ros2 topic info <topic>`, and
 `ros2 topic echo <topic> --once` to inspect a running system.
 
 ## Recording and analysis
@@ -680,6 +691,20 @@ Every run that saves something (recordings, plots, reports, smoke-test logs) cre
 - `joints.csv`: targets, interpolated commands, and feedback for each selected arm, with joint angles in radians.
 - `left_joints.png` and `right_joints.png`: six-joint plots for the selected arms.
 - Additional `axis_*` or `circle_*` CSV, PNG, and JSON files for Cartesian motion.
+
+`joint_sine.py` and `joint_step.py` also write:
+
+- `run.json`: settings, start pose, the interpolator's method and limit fractions, the force limiter threshold, and how the run ended.
+- `wrench.csv`: force/torque of both arms (the force limiter stops both).
+- `events.csv`: force limiter and interpolator state changes, controller alarms (`error_code`), and script events.
+- `summary.json` and `report.html`: the verdict (pass / near a limit / stopped), maximum force, tracking lag and residual, peak velocity and acceleration against the controller table, and a step-response table for step tests. Open `report.html` in a browser; it is self-contained and works offline.
+
+To regenerate a report, or to compare several runs on one page:
+
+```bash
+ros2 run dual_crx_control make_report.py runs/<time>_joint_step                   # rewrite in place
+ros2 run dual_crx_control make_report.py runs/<A> runs/<B> runs/<C> -o compare.html
+```
 
 For keyboard control or another command source, start the standalone recorder and press `Ctrl+C` when finished to save its plots:
 
@@ -753,6 +778,8 @@ After building, run package tests from the workspace root:
 colcon test --packages-select dual_crx_control
 colcon test-result --verbose
 ```
+
+All tests live in `test/` and are tracked in git. Until 2026-12-12, `CMakeLists.txt` also registered tests from a git-ignored local `tests/` directory (only when `tests/test_cartesian.py` existed); that block and the `tests/` ignore rule were removed. If you still have a local `tests/` directory, move any test you want to keep into `test/` and register it in `CMakeLists.txt`; otherwise it no longer runs, and git now shows it as untracked.
 
 Run the following tools from the **package root**, after sourcing ROS and the built workspace:
 

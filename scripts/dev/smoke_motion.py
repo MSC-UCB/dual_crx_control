@@ -52,6 +52,8 @@ def main():
                                    '--latency-csv', str(root / 'events.csv')], False),
         ('dual', 'joint_sine.py', [*joint, '--arms', 'left', 'right', '--duration', '1.2'], False),
         ('continuous', 'joint_sine.py', [*joint, '--continuous'], True),
+        ('step', 'joint_step.py', ['--yes', '--arms', 'left', '--step-deg', '.5', '--hold', '.4',
+                                   '--repeats', '2', '--initial-hold', '.1', '--final-hold', '.1'], False),
         ('sine', 'cartesian_sine.py', [*cart, '--amplitude-m', '.002', '--period', '2', '--ramp-time', '.3'], False),
         ('circle', 'cartesian_circle.py', [*cart, '--radius-m', '.002', '--period', '2'], False),
         # The facing approach is long; at 0.8 rad/s the default quintic interpolator lags the
@@ -102,7 +104,7 @@ def main():
             assert len(csvs) == 1
             with csvs[0].open() as stream:
                 rows = list(csv.DictReader(stream))
-            arms = {'left'} if label == 'single' else {'left', 'right'}
+            arms = {'left'} if label in ('single', 'step') else {'left', 'right'}
             for arm in arms:
                 selected = [row for row in rows if row['arm'] == arm]
                 assert {row['source'] for row in selected} == {'target', 'interpolated', 'feedback'}
@@ -110,7 +112,12 @@ def main():
                 assert (csvs[0].parent / f'{arm}_joints.png').stat().st_size > 0
             if len(arms) == 1:
                 assert not (csvs[0].parent / 'right_joints.png').exists()
-            if label in ('single', 'dual'):
+            if label in ('single', 'dual', 'continuous', 'step'):
+                # Joint tests end at the start pose; continuous after the first Ctrl+C ramps down.
+                for name in ('run.json', 'wrench.csv', 'events.csv', 'summary.json', 'report.html'):
+                    assert (csvs[0].parent / name).stat().st_size > 0, f'missing {name}: {folder}'
+                outcome = json.loads((csvs[0].parent / 'run.json').read_text())['outcome']
+                assert outcome == ('stopped smoothly (Ctrl+C)' if interrupt else 'completed'), outcome
                 for arm in arms:
                     q = [[float(row[f'J{i}_rad']) for i in range(1, 7)] for row in rows
                          if row['arm'] == arm and row['source'] == 'target']
@@ -131,7 +138,7 @@ def main():
             for stream in streams:
                 stream.close()
     (root / 'summary.json').write_text(json.dumps(reports, indent=2) + '\n')
-    print('All six ROS mock scenarios passed.', flush=True)
+    print('All seven ROS mock scenarios passed.', flush=True)
 
 
 if __name__ == '__main__':

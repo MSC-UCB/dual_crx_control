@@ -1,4 +1,4 @@
-"""Opt-in full bimanual mock integration; never starts a physical driver.
+"""Opt-in full dual-arm mock integration of dual_arm.launch.py; never starts a physical driver.
 
 COLLISION_ROS_MOCK=1 python3 -m pytest -q test/test_collision_force_launch.py
 """
@@ -28,7 +28,7 @@ def wait(node, predicate, timeout=25.):
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         rclpy.spin_once(node, timeout_sec=.01)
-    assert predicate(), 'bimanual mock condition timed out'
+    assert predicate(), 'dual-arm mock condition timed out'
 
 
 @contextmanager
@@ -47,16 +47,15 @@ def generate_launch_description():
         src=f'collision_force_limiter:/crx5ia/{side}/force_torque_sensor_broadcaster/wrench',
         dst=f'/collision_test/{side}/wrench') for side in ('left', 'right')]
     include = IncludeLaunchDescription(PythonLaunchDescriptionSource(
-        get_package_share_directory('bimanual_manipulation') + '/launch/bimanual_system.launch.py'))
+        get_package_share_directory('dual_crx_control') + '/launch/dual_arm.launch.py'))
     return LaunchDescription([GroupAction([*remaps, include])])
 ''')
-    log_path = tmp_path / 'bimanual_mock.log'
+    log_path = tmp_path / 'dual_arm_mock.log'
     environment = dict(os.environ, ROS_DOMAIN_ID=str(DOMAIN),
                        ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     with log_path.open('w') as log:
         process = subprocess.Popen(
-            ['ros2', 'launch', str(wrapper), 'crx_mock:=true', 'sharpa_backend:=mock',
-             'rviz:=false', 'viewer:=false', *arguments],
+            ['ros2', 'launch', str(wrapper), 'mock:=true', 'rviz:=false', *arguments],
             env=environment, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     rclpy.init(domain_id=DOMAIN)
     node = Node('collision_mock_probe')
