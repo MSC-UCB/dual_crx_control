@@ -6,8 +6,14 @@ The interpolator publishes only while the gate is open. Close reasons:
   feedback, collision limiter not ARMED, joint limits unknown. The interpolator
   stops smoothly at its current reference, then waits.
 - B (controller not controllable; hardware no longer follows commands): FANUC
-  robot_status missing/stale, motion_possible false, in_error, e_stopped or
-  tp_enabled. The interpolator stops publishing at once and drops its state.
+  robot_status missing/stale, motion_possible false, in_error, e_stopped,
+  tp_enabled, or the DCS contact stop in ESCP (push to escape: the controller moves
+  the arm). The interpolator stops publishing at once and drops its state.
+- C (DCS contact stop STOP while the controller still follows the stream): the
+  controller reports STOP ~110-185 ms before motion_possible false. The reference
+  leads the arm by the servo lag (~0.7 mm at 5 mm/s on hardware), so freezing it
+  kept pressing; instead the interpolator brings the reference to rest at the
+  measured joints within its limits, then waits. Kind B overrides C.
 
 Every return to motion re-initializes from measured positions.
 """
@@ -25,8 +31,11 @@ VELOCITY_WINDOW_SEC = 0.2
 DEFAULT_TOLERANCE_DEG = 2.0
 DEFAULT_TOLERANCE_LAG_SEC = 0.2
 
+# fanuc_msgs/RobotStatus.contact_stop_mode values that close the gate at once.
+CONTACT_STOP_STOP, CONTACT_STOP_ESCP = 2, 4
+
 WAIT, ACTIVE, STOPPING, FAULT = 'WAIT', 'ACTIVE', 'STOPPING', 'FAULT'
-SOFTWARE, CONTROLLER = 'A', 'B'
+SOFTWARE, CONTROLLER, CONTACT = 'A', 'B', 'C'
 
 
 def parse_joint_limits(description, side):
@@ -83,8 +92,10 @@ class MotionGate:
     def feedback(self, side, now):
         self.feedback_at[side] = now
 
-    def robot_status(self, side, now, *, motion_possible, in_error, e_stopped, tp_enabled):
-        self.status[side] = (now, bool(motion_possible), bool(in_error), bool(e_stopped), bool(tp_enabled))
+    def robot_status(self, side, now, *, motion_possible, in_error, e_stopped, tp_enabled,
+                     contact_stop_mode=None):
+        self.status[side] = (now, bool(motion_possible), bool(in_error), bool(e_stopped), bool(tp_enabled),
+                             None if contact_stop_mode is None else int(contact_stop_mode))
 
     def limiter(self, state):
         self.limiter_state = state
@@ -94,15 +105,18 @@ class MotionGate:
         self.controller_active[side] = bool(active)
 
     def evaluate(self, now):
-        controller, software = [], []
+        controller, contact, software = [], [], []
         if self.require_status:
             for side in self.arms:
                 entry = self.status.get(side)
                 if entry is None or now - entry[0] > STATUS_TIMEOUT_SEC:
                     controller.append(f'{side} robot_status missing or stale')
                     continue
-                _, possible, error, estop, tp = entry
+                _, possible, error, estop, tp, mode = entry
+                if mode == CONTACT_STOP_STOP:
+                    contact.append(f'{side} contact stop STOP')
                 controller += [f'{side} {text}' for text, bad in (
+                    ('contact stop ESCP (push to escape)', mode == CONTACT_STOP_ESCP),
                     ('motion_possible=false', not possible), ('in_error', error),
                     ('e_stopped', estop), ('tp_enabled', tp)) if bad]
         if self.require_controller:
@@ -117,7 +131,9 @@ class MotionGate:
         if self.require_limiter and self.limiter_state != 'ARMED':
             software.append(f'collision limiter {self.limiter_state or "unknown"}')
         if controller:
-            return CONTROLLER, controller + software
+            return CONTROLLER, contact + controller + software
+        if contact:
+            return CONTACT, contact + software
         if software:
             return SOFTWARE, software
         return None, []

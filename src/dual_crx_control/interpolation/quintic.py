@@ -128,6 +128,12 @@ class QuinticInterpolation:
         if self.segment is not None and not self.finished():
             self.target({s: self.positions[s] for s in self.sides}, {}, {})
 
+    def hold_at(self, positions):
+        """Replan from the current reference state to rest at `positions` (others: current reference)."""
+        if not self.positions:
+            return
+        self.target({s: positions.get(s, self.positions[s]) for s in self.sides if s in self.positions}, {}, {})
+
     def finished(self):
         return self.segment is None or self.elapsed >= self.duration
 

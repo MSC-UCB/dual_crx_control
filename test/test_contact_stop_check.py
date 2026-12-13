@@ -123,3 +123,25 @@ def test_replay_matches_live_detection_and_peak_timing():
     assert trial.peak_before_trigger_s == pytest.approx(.2, abs=.005)
     assert trial.magnitude_at_trigger == pytest.approx(50. * math.exp(-4), abs=.2)
     assert trial.error_codes == ['SYST-320'] and trial.t_release == 2.6
+
+
+def test_live_wrench_arguments_and_lowpass():
+    path = Path(__file__).resolve().parents[1] / 'scripts' / 'analysis' / 'live_wrench.py'
+    spec = importlib.util.spec_from_file_location('live_wrench', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    args = module.parse_args(['--arms', 'right', 'left', '--contact-stop-n', '66'])
+    assert (args.arms, args.contact_stop_n, args.threshold_n, args.window) == (['left', 'right'], 66., 20., 10.)
+    for bad in (['--window', '0'], ['--window', '500'], ['--lowpass-hz', '-1'], ['--arms', 'left', 'left']):
+        with pytest.raises(SystemExit):
+            module.parse_args(bad)
+    raw = module.LowPass(0.)
+    assert raw(0., (1., 2., 3.)) == (1., 2., 3.)
+    lp = module.LowPass(4.)
+    lp(0., (0., 0., 0.))
+    out = [lp(i * .002, (10., 0., 0.))[0] for i in range(1, 1001)]
+    assert 0 < out[0] < 1 and out[-1] == pytest.approx(10., abs=1e-3)
+    buffers = module.Buffers(['left'], 1., 0.)
+    buffers.add('left', (3., 4., 0.))
+    rows, peak, mode, error, last = buffers.snapshot('left')
+    assert rows[-1][4] == pytest.approx(5.) and peak == pytest.approx(5.) and mode is None

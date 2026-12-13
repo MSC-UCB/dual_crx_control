@@ -101,7 +101,7 @@ def query_parameters(node, target, names, timeout=1.):
     return values
 
 
-# fanuc_msgs/RobotStatus.contact_stop_mode (docs/controller_status.md)
+# fanuc_msgs/RobotStatus.contact_stop_mode (docs/hardware/fanuc_controller_status.md)
 CONTACT_STOP_MODES = {0: 'NONE', 1: 'SAFE', 2: 'STOP', 3: 'DSBL', 4: 'ESCP'}
 
 
@@ -225,6 +225,14 @@ class JointTestNode(Node):
     def motion_duration(self):
         """Seconds from motion start until the profile is back at 0 (inf: until stopped)."""
         raise NotImplementedError
+
+    def commands_at(self, t, end):
+        """Joint targets {arm: q} at motion time t; None after abort(). Default: start + offset on one joint."""
+        offset = 0. if t >= end else self.offset(t)
+        commands = {side: q.copy() for side, q in self.starts.items()}
+        for q in commands.values():
+            q[self.args.joint - 1] += offset
+        return commands
 
     def sends_velocity(self):
         """True when targets carry the profile's own velocity (JointState.velocity)."""
@@ -366,10 +374,9 @@ class JointTestNode(Node):
             self.motion_ended = True
             self.monitor.event('script', 'motion end')
         complete = t >= end + self.args.final_hold
-        offset = 0. if t >= end else self.offset(t)
-        commands = {side: q.copy() for side, q in self.starts.items()}
-        for q in commands.values():
-            q[self.args.joint - 1] += offset
+        commands = self.commands_at(t, end)
+        if commands is None:
+            return
         speed = self.offset_velocity(t) if t < end else (0. if self.sends_velocity() else None)
         velocities = None
         if speed is not None:
@@ -416,6 +423,12 @@ def run(node_class, parse_args, *, response_plot=True):
                     node.request_stop()
                 else:
                     node.abort('second Ctrl+C')
+        # Keep recording feedback, wrench and events for a while after the end, e.g. to see
+        # what the arm does after a contact stop (targets are no longer sent).
+        extra = getattr(args, 'post_record', 0.)
+        end = time.monotonic() + extra
+        while extra > 0 and rclpy.ok() and node.started_at is not None and time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=.05)
     except KeyboardInterrupt:
         if node is not None:
             node.abort('Ctrl+C before start')

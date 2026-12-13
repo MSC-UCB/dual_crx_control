@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only health check of the physical CRX arms (step 1 of docs/hardware_checklist.md).
+"""Read-only health check of the physical CRX arms (step 1 of docs/hardware/real_robot_checklist.md).
 
 Terminal 1, stack without motion control:
     ros2 launch dual_crx_control dual_arm.launch.py mock:=false read_only:=true rviz:=false

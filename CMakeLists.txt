@@ -29,6 +29,7 @@ install(PROGRAMS
   scripts/teleop/keyboard_control.py
   scripts/preplanned_trajectory/joint_sine.py
   scripts/preplanned_trajectory/joint_step.py
+  scripts/preplanned_trajectory/cartesian_probe.py
   scripts/preplanned_trajectory/cartesian_sine.py
   scripts/preplanned_trajectory/cartesian_circle.py
   scripts/preplanned_trajectory/facing_circle.py
@@ -36,6 +37,7 @@ install(PROGRAMS
   scripts/analysis/record_joint_streams.py
   scripts/analysis/analyze_latency.py
   scripts/analysis/make_report.py
+  scripts/analysis/live_wrench.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -61,6 +63,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(payload_check test/test_payload_check.py TIMEOUT 60)
   ament_add_pytest_test(hardware_check test/test_hardware_check.py TIMEOUT 60)
   ament_add_pytest_test(contact_stop_check test/test_contact_stop_check.py TIMEOUT 30)
+  ament_add_pytest_test(cartesian_probe test/test_cartesian_probe.py TIMEOUT 30)
   ament_add_pytest_test(runs test/test_runs.py TIMEOUT 30)
   ament_add_pytest_test(stream_recovery test/test_stream_recovery.py TIMEOUT 120
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)

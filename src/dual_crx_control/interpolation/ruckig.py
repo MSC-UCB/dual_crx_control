@@ -144,6 +144,27 @@ class RuckigInterpolation:
             if side in self.stream_state:
                 self.stream_state[side]['holding'] = True
 
+    def hold_at(self, positions):
+        """Plan from the current reference state to rest at `positions` (e.g. the measured joints).
+
+        Used on a DCS contact stop: the reference leads the arm by the servo lag, so resting
+        at the last reference would keep pressing; resting at the measured joints does not.
+        Arms without a given position rest at their current reference.
+        """
+        zeros = np.zeros(6)
+        self.generator.set_minimum_duration(0.)
+        for side in self.active:
+            q = positions.get(side, self.positions.get(side))
+            if q is None:
+                continue
+            q = np.asarray(q, dtype=float)
+            if q.shape != (6,) or not np.isfinite(q).all():
+                raise ValueError('Ruckig hold positions must be finite six-joint vectors')
+            self.generator.target(SIDES.index(side), q, zeros, zeros, zeros, zeros)
+            self.targets[side] = q.copy()
+            if side in self.stream_state:
+                self.stream_state[side]['holding'] = True
+
     def finished(self):
         return all(side in self.velocity
                    and not np.any(np.abs(self.velocity[side]) > 1e-9)

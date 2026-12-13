@@ -312,3 +312,43 @@ def test_ros_transport_readiness_and_bilateral_latched_stop(monkeypatch, fail_le
         node.destroy_node()
         manager.destroy_node()
         rclpy.shutdown()
+
+
+def test_default_lowpass_is_practically_unfiltered_and_zero_is_raw():
+    assert limiter.DEFAULT_LOWPASS_HZ == 100.
+    raw = limiter.LowPass(0.)
+    assert raw('left', (1., 2., 3.), 0.) == (1., 2., 3.)
+    lp = limiter.LowPass(limiter.DEFAULT_LOWPASS_HZ)
+    lp('left', (0., 0., 0.), 0.)
+    # The controller's estimate updates every 8 ms (4 samples at 500 Hz): after one update period
+    # the 100 Hz filter is within 1 % of a step.
+    out = [lp('left', (25., 0., 0.), .002 * i)[0] for i in range(1, 5)]
+    assert out[-1] > 24.75
+    with pytest.raises(ValueError):
+        limiter.LowPass(-1.)
+
+
+def test_lowpass_ignores_a_short_spike_but_trips_on_a_sustained_force():
+    monitor = limiter.ForceMonitor(20., 0., lowpass_hz=4.)
+    samples(monitor, 0.)
+    monitor.update(0., True)
+    t = 3.
+    for _ in range(10):
+        samples(monitor, t)
+        t += .002
+    monitor.update(t, True)
+    assert monitor.state == 'ARMED'
+    for i in range(12):                                   # 24 ms spike of 40 N (vibration-like)
+        monitor.receive('left', (40., 0., 0.), t)
+        t += .002
+    assert monitor.state == 'ARMED'
+    for i in range(200):                                  # sustained 40 N contact
+        monitor.receive('left', (40., 0., 0.), t)
+        t += .002
+    assert monitor.state == 'TRIPPED' and 'raw 40 N, low-pass 4 Hz' in monitor.reason
+
+
+def test_lowpass_restarts_after_a_data_gap():
+    lp = limiter.LowPass(4.)
+    lp('left', (0., 0., 0.), 0.)
+    assert lp('left', (30., 0., 0.), 1.)[0] == 30.          # gap > WRENCH_TIMEOUT_SEC: restart at the sample

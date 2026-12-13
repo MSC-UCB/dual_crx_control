@@ -65,6 +65,26 @@ def test_controller_status_closes_with_reason_b(field, text):
     assert gate.evaluate(10.01) == (g.CONTROLLER, [f'left {text}'])
 
 
+def test_contact_stop_is_kind_c_and_escape_kind_b():
+    gate = ready_gate()
+    status = dict(motion_possible=True, in_error=False, e_stopped=False, tp_enabled=False)
+    gate.robot_status('left', 10., **status, contact_stop_mode=2)
+    assert gate.evaluate(10.01) == (g.CONTACT, ['left contact stop STOP'])
+    gate.robot_status('left', 10., **status, contact_stop_mode=4)
+    assert gate.evaluate(10.01) == (g.CONTROLLER, ['left contact stop ESCP (push to escape)'])
+    # Once the controller drops motion_possible, kind B wins: stop publishing at once.
+    gate.robot_status('left', 10., **dict(status, motion_possible=False), contact_stop_mode=2)
+    assert gate.evaluate(10.01) == (g.CONTROLLER, ['left contact stop STOP', 'left motion_possible=false'])
+
+
+@pytest.mark.parametrize('mode', [None, 0, 1, 3])
+def test_other_contact_stop_modes_keep_the_gate_open(mode):
+    gate = ready_gate()
+    gate.robot_status('left', 10., motion_possible=True, in_error=False, e_stopped=False, tp_enabled=False,
+                      contact_stop_mode=mode)
+    assert gate.evaluate(10.01) == (None, [])
+
+
 def test_stale_inputs():
     gate = ready_gate()
     kind, reasons = gate.evaluate(10. + g.FEEDBACK_TIMEOUT_SEC + .01)
@@ -228,6 +248,44 @@ def test_reason_b_stops_publishing_immediately(make_node):
     assert not node.publishing() and len(node.sent) == 20
 
 
+@pytest.mark.parametrize('method', ['quintic', 'ruckig', 'linear'])
+def test_contact_stop_brings_the_reference_back_to_the_measured_joints(make_node, method):
+    """The reference leads the arm by the servo lag; on STOP it must rest where the arm is, not ahead of it."""
+    node = make_node(method)
+    run(node, HOME)
+    target(node, HOME + .3)
+    run(node, ticks=40)
+    lead = node.sent[-1] - node.sent[-11]                 # where the command was ~20 ms ago
+    measured = node.sent[-11].copy()                      # the arm lags the command
+    assert np.max(np.abs(lead)) > 1e-3
+    count = len(node.sent)
+    run(node, measured, ticks=1, contact_stop_mode=2)     # motion_possible still true
+    assert node.state == 'STOPPING' and node.reasons == [f'{SIDE} contact stop STOP']
+    run(node, measured, ticks=600, contact_stop_mode=2)
+    assert node.state == 'WAIT' and len(node.sent) > count
+    np.testing.assert_allclose(node.sent[-1], measured, atol=1e-9)
+    # The retreat stays within the per-tick output step guard (no jump).
+    steps = np.abs(np.diff(np.array(node.sent[count - 1:]), axis=0))
+    assert steps.max() <= node.max_step.max() + 1e-12
+
+
+def test_contact_stop_then_motion_possible_false_stops_publishing_at_once(make_node):
+    node = make_node('ruckig')
+    run(node, HOME)
+    target(node, HOME + .3)
+    run(node, ticks=40)
+    measured = node.sent[-11].copy()
+    run(node, measured, ticks=3, contact_stop_mode=2)
+    assert node.state == 'STOPPING'
+    count = len(node.sent)
+    run(node, measured, ticks=1, contact_stop_mode=2, motion_possible=False)
+    assert node.state == 'WAIT' and len(node.sent) == count
+    run(node, measured, ticks=5, contact_stop_mode=4, motion_possible=False)
+    assert len(node.sent) == count
+    run(node, measured, contact_stop_mode=1)             # SAFE: re-initializes from measured joints
+    assert node.state == 'ACTIVE'
+
+
 @pytest.mark.parametrize('method', ['quintic', 'ruckig'])
 def test_reason_a_stops_smoothly_then_waits(make_node, method):
     node = make_node(method)
@@ -322,3 +380,25 @@ def test_output_step_is_limited(make_node):
     before = node.sent[-1].copy()
     run(node, before, ticks=1)
     np.testing.assert_allclose(np.abs(node.sent[-1] - before), node.max_step, rtol=1e-12)
+
+
+def test_contact_retreat_from_a_slow_probe_finishes_before_the_controller_drops_motion(make_node):
+    """Hardware case: 5 mm/s probe (~0.0083 rad/s at J2), command ~90 ms ahead of the arm; the controller
+    drops motion_possible ~110 ms after STOP, so the retreat (default limits) must be done by then."""
+    node = make_node('ruckig')
+    run(node, HOME)
+    speed = .0083
+    q = HOME.copy()
+    for k in range(100):                                  # 2 s of a slow waypoint stream at 50 Hz
+        q = q + np.array([0., speed * .02, 0., 0., 0., 0.])
+        target(node, q)
+        run(node, ticks=10)
+    measured = node.sent[-45].copy()                      # the arm 90 ms behind the command
+    run(node, measured, ticks=1, contact_stop_mode=2)
+    assert node.state == 'STOPPING'
+    ticks = 1
+    while node.state == 'STOPPING' and ticks < 200:
+        run(node, measured, ticks=1, contact_stop_mode=2)
+        ticks += 1
+    assert node.state == 'WAIT' and ticks * .002 < .11
+    np.testing.assert_allclose(node.sent[-1], measured, atol=1e-9)

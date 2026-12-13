@@ -33,7 +33,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray, String
 
 from dual_crx_control.interpolation.gate import (
-    ACTIVE, CONTROLLER, DEFAULT_TOLERANCE_DEG, DEFAULT_TOLERANCE_LAG_SEC, FAULT,
+    ACTIVE, CONTACT, CONTROLLER, DEFAULT_TOLERANCE_DEG, DEFAULT_TOLERANCE_LAG_SEC, FAULT,
     STEP_FACTOR, STOPPING, WAIT, MotionGate, TrackingMonitor, check_target_limits,
     clamp_step, parse_joint_limits)
 from dual_crx_control.interpolation.trajectory import JointSegment, OUTPUT_RATE_HZ, validate_rate
@@ -177,6 +177,7 @@ class InterpolationNode(Node):
         self.segments, self.last_q, self.last_publish = {}, {}, {}
         self.history = {s: deque(maxlen=5) for s in self.active_arms}
         self.monitor.reset()
+        self.retreating = False
 
     def publishing(self):
         return bool(self.segments) or (self.planner is not None and bool(self.planner.active))
@@ -198,7 +199,8 @@ class InterpolationNode(Node):
 
     def robot_status(self, side, msg):
         self.gate.robot_status(side, time.monotonic(), motion_possible=msg.motion_possible,
-                               in_error=msg.in_error, e_stopped=msg.e_stopped, tp_enabled=msg.tp_enabled)
+                               in_error=msg.in_error, e_stopped=msg.e_stopped, tp_enabled=msg.tp_enabled,
+                               contact_stop_mode=msg.contact_stop_mode)
 
     def feedback(self, side, msg):
         if (len(msg.name) != len(msg.position) or len(set(msg.name)) != len(msg.name)
@@ -285,6 +287,31 @@ class InterpolationNode(Node):
             return
         self.set_state(STOPPING, reasons)
 
+    def stop_finished(self, now):
+        if self.planner is not None:
+            return self.planner.finished()
+        # Linear/cubic: a smooth stop holds at once; a contact retreat runs its segment out
+        # (one extra output period so its end sample is published).
+        return not self.retreating or all(now >= seg.end_time + 1 / OUTPUT_RATE_HZ
+                                          for seg in self.segments.values())
+
+    def begin_retreat(self, reasons):
+        """Contact stop: bring the reference to rest at the measured joints instead of the last reference."""
+        measured = {s: self.positions[s].copy() for s in self.active_arms if s in self.positions}
+        try:
+            if self.planner is not None:
+                self.planner.hold_at(measured)
+            else:
+                now = time.monotonic()
+                self.segments = {s: JointSegment(now - 1e-3, now + 1 / self.input_rate, q, measured.get(s, q))
+                                 for s, q in self.last_q.items()}
+        except ValueError as exc:
+            self.reset_motion()
+            self.set_state(WAIT, reasons + [f'contact retreat failed: {exc}'])
+            return
+        self.retreating = True
+        self.set_state(STOPPING, reasons)
+
     def tick(self):
         if self.state == FAULT:
             return
@@ -303,7 +330,15 @@ class InterpolationNode(Node):
             self.reset_motion()
             self.set_state(WAIT, reasons)
             return
-        if self.state == ACTIVE and kind is not None:
+        if kind == CONTACT and not self.retreating and self.state in (ACTIVE, STOPPING):
+            if not self.publishing():
+                self.reset_motion()
+                self.set_state(WAIT, reasons)
+                return
+            self.begin_retreat(reasons)
+            if self.state != STOPPING:
+                return
+        elif self.state == ACTIVE and kind is not None:
             if not self.publishing():
                 self.reset_motion()
                 self.set_state(WAIT, reasons)
@@ -311,7 +346,7 @@ class InterpolationNode(Node):
             self.begin_stop(reasons)
             if self.state != STOPPING:
                 return
-        if self.state == STOPPING and (self.planner is None or self.planner.finished()):
+        if self.state == STOPPING and self.stop_finished(now):
             self.reset_motion()
             self.set_state(WAIT, self.reasons)
             return

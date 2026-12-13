@@ -189,6 +189,8 @@ def launch_setup(context):
             namespace=namespace, output="screen", parameters=[{
                 "collision_force_threshold_n": ParameterValue(
                     LaunchConfiguration("collision_force_threshold_n"), value_type=float),
+                "collision_force_lowpass_hz": ParameterValue(
+                    LaunchConfiguration("collision_force_lowpass_hz"), value_type=float),
             }], respawn=False,
         )
         limiter_actions = [
@@ -263,11 +265,13 @@ def generate_launch_description():
         DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
         DeclareLaunchArgument("auto_recover", default_value="false", choices=["true", "false"],
                               description="Restart Stream Motion automatically after the pendant is disabled "
-                                          "and the controller reset (physical arms only; see docs/motion_gate.md)"),
+                                          "and the controller reset (physical arms only; see docs/safety/safety_overview.md)"),
         DeclareLaunchArgument("collision_force_limit", default_value="true", choices=["true", "false"],
                               description="Latch a dual-arm stop on excessive force; disabled in read-only mode"),
         DeclareLaunchArgument("collision_force_threshold_n", default_value="20.0",
                               description="Stop both arms when any absolute force component exceeds this many N"),
+        DeclareLaunchArgument("collision_force_lowpass_hz", default_value="100.0",
+                              description="First-order low-pass cutoff on the limiter's force [Hz]; 100 is practically unfiltered, 0 = off"),
         DeclareLaunchArgument("right_robot_ip", default_value="192.168.1.100"),
         DeclareLaunchArgument("left_robot_ip", default_value="192.168.2.100"),
         DeclareLaunchArgument("input_rate_hz", default_value="100.0"),
