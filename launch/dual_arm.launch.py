@@ -35,7 +35,7 @@ Main arguments and defaults:
     one nominal input period, extending it when derivative limits require more time.
     It preserves planned q/v/a on retarget; it ignores target velocities/accelerations.
     All methods output at 500 Hz; input_rate_hz does not change the sender's frequency.
-    left_robot_ip:=192.168.10.100; right_robot_ip:=192.168.10.200.
+    left_robot_ip:=192.168.2.100; right_robot_ip:=192.168.1.100 (defaults; each controller on its own NIC).
 
 Input: /crx5ia/joint_targets (trajectory_msgs/JointTrajectory with one point: positions,
     optional velocities, optional accelerations (only with velocities); one complete arm or both arms).
