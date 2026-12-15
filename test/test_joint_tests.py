@@ -216,6 +216,10 @@ def test_client_publishes_one_point_trajectories_with_optional_derivatives():
     client.publish({'left': q}, {'left': np.arange(6.)}, {'left': -np.arange(6.)})
     assert all(list(m.joint_names) == JOINT_NAMES['left'] and len(m.points) == 1 for m in sent)
     assert all(m.header.stamp.sec > 0 for m in sent)              # send time, used for timing
+    from builtin_interfaces.msg import Time
+    client.publish({'left': q}, stamp=Time(sec=7, nanosec=5))
+    stamp = sent.pop().header.stamp
+    assert (stamp.sec, stamp.nanosec) == (7, 5)
     points = [m.points[0] for m in sent]
     assert [len(p.velocities) for p in points] == [0, 6, 6]
     assert [len(p.accelerations) for p in points] == [0, 0, 6]

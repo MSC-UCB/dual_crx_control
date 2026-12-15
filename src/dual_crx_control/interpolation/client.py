@@ -31,7 +31,7 @@ class JointTargetClient:
         return (self.publisher.get_subscription_count() > 0
                 and self.interpolation_state.split(':', 1)[0] == 'ACTIVE')
 
-    def publish(self, commands, velocities=None, accelerations=None):
+    def publish(self, commands, velocities=None, accelerations=None, stamp=None):
         """Publish one target state as a one-point JointTrajectory.
 
         Positions only: the arm comes to rest at the target. With velocities [rad/s]
@@ -40,6 +40,8 @@ class JointTargetClient:
         Send derivatives of an analytic trajectory only, never differences of samples.
         Only the Ruckig method uses them. header.stamp is the send time; Ruckig plans the
         target to arrive a fixed delay after it, independent of transport jitter.
+        `stamp` (builtin_interfaces/Time, this machine's ROS clock) replaces the send time,
+        e.g. a sender locked to another clock stamps the time its target stands for.
         """
         if set(commands) != set(self.arms):
             raise ValueError('joint target must include all configured arms together')
@@ -60,7 +62,7 @@ class JointTargetClient:
         if accelerations is not None:
             point.accelerations = stacked(accelerations, 'accelerations')
         message = JointTrajectory(joint_names=sum((JOINT_NAMES[s] for s in self.arms), []), points=[point])
-        message.header.stamp = self.clock.now().to_msg()
+        message.header.stamp = self.clock.now().to_msg() if stamp is None else stamp
         self.publisher.publish(message)
 
     def arm_publisher(self, namespace):
