@@ -16,6 +16,7 @@ Source ROS and the workspace in every terminal.
 
 | Check | Expected |
 | --- | --- |
+| Realtime scheduling set up ([README](../../README.md#first-realtime-scheduling)): `ulimit -r` | `99` |
 | No other stack: `pgrep -af "ros2 launch\|ros2_control_node"` | No output |
 | Pendant, both controllers | AUTO, teach pendant switch OFF, alarms reset, no TP program running |
 | Network: `ping 192.168.2.100` (left), `ping 192.168.1.100` (right) | Both answer |
@@ -57,7 +58,8 @@ ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false
 ```
 
 Wait for collision limiter `ARMED` and `Interpolation ACTIVE` in the log (about 3 s
-after the drivers connect). Then:
+after the drivers connect). The log must also show `Successful set up FIFO RT
+scheduling policy` for both arms. Then:
 
 ```bash
 ros2 run dual_crx_control check_hardware.py --expect-motion

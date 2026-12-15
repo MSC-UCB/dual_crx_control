@@ -17,8 +17,9 @@ and recordings with HTML reports. The admittance hand-guiding GUI predates this 
 and is planned to move to its own package, `dual_crx_admittance`
 ([#7](https://github.com/MSC-UCB/dual_crx_control/issues/7)).
 
-Try everything in **mock mode** (no robot) first. All commands are for a Linux or
-WSL Bash terminal.
+**Start with [realtime scheduling](#first-realtime-scheduling)**: a one-time PC
+setup, to be done before installing and testing. Then try everything in **mock mode**
+(no robot) first. All commands are for a Linux or WSL Bash terminal.
 
 ![Dual CRX control system overview](docs/images/robot_overview.png)
 
@@ -52,6 +53,34 @@ Protection layers, from strongest to weakest ([how they work together, what to d
 | FANUC DCS contact stop | Certified controller function; stops on joint torque (about 30–40 N at the tool with the current setting). [Details](docs/safety/fanuc_dcs_contact_stop.md) |
 | ROS collision limiter | Software; stops both arms if any flange force axis exceeds 20 N, latched until relaunch. [Details](docs/safety/ros_collision_limiter.md) |
 | Motion gate | The interpolator sends commands only while feedback, controller status and limiter are all OK. [Details](docs/safety/motion_gate.md) |
+
+## First: realtime scheduling
+
+Do this once per PC, **before installing and testing**. It lets the 500 Hz
+`ros2_control` loop run with realtime priority. Without it the loop is an ordinary
+thread: cycles are sometimes late, and the arm follows about 8 ms later
+([#12](https://github.com/MSC-UCB/dual_crx_control/issues/12)). The setup does not
+change the kernel or any driver.
+
+```bash
+sudo groupadd realtime
+sudo usermod -aG realtime $USER
+printf '%s\n' \
+  '@realtime soft rtprio 99' '@realtime soft priority 99' '@realtime soft memlock unlimited' \
+  '@realtime hard rtprio 99' '@realtime hard priority 99' '@realtime hard memlock unlimited' \
+  | sudo tee /etc/security/limits.d/99-realtime.conf
+```
+
+**Log out and back in.** Check in a new terminal: `ulimit -r` prints `99`.
+
+From then on every launch (mock or real) logs, once per arm:
+
+```
+Successful set up FIFO RT scheduling policy with priority 50
+```
+
+If it logs `Could not enable FIFO RT scheduling policy` instead, the setup is
+missing or you have not logged in again. Fix that before testing on real robots.
 
 ## Install and build
 
