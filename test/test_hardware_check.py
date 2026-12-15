@@ -135,6 +135,38 @@ def test_single_arm_ignores_other_side():
     assert {c.scope for c in checks} == {'left', 'global'}
 
 
+def first_messages(options, seconds=.2, skip=()):
+    from dual_crx_control.robot.hardware_check import expected_streams
+    return {name: seconds for name in expected_streams(options) if name not in skip}
+
+
+def test_first_message_is_reported_and_slow_discovery_warns():
+    options = Options()
+    checks = evaluate(data(first_message=first_messages(options)), options, NOW)
+    assert levels(checks, 'global', 'first_message') == [OK]
+    assert summary(checks)[0] == OK
+    slow = first_messages(options)
+    slow['left/joint_states'] = 2.09
+    checks = evaluate(data(first_message=slow), options, NOW)
+    message = next(c.message for c in checks if c.name == 'first_message')
+    assert levels(checks, 'global', 'first_message') == [WARN]
+    assert message.startswith('all streams within 2.09 s (last: left/joint_states)')
+    assert levels(evaluate(data(), options, NOW), 'global', 'first_message') == []
+
+
+def test_first_message_names_streams_that_never_arrived():
+    options = Options(expect_motion=True)
+    d = data(first_message=first_messages(options, skip=('left/wrench', 'limiter')))
+    d['left']['wrench'] = []
+    checks = evaluate(d, options, NOW)
+    message = next(c.message for c in checks if c.name == 'first_message')
+    assert levels(checks, 'global', 'first_message') == [INFO]
+    assert message == 'waited 5 s; nothing from left/wrench, limiter'
+    assert levels(checks, 'left', 'wrench') == [FAIL]
+    read_only = first_messages(Options())
+    assert 'limiter' not in read_only and len(read_only) == 10
+
+
 def test_report_formats():
     checks = evaluate(data(), Options(), NOW)
     text = format_report(checks)
@@ -152,6 +184,8 @@ def test_cli_rejects_bad_arguments():
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.parse_args([]).arms == ['left', 'right']
-    for argv in (['--duration', '0'], ['--duration', '60'], ['--arms', 'left', 'left']):
+    assert module.parse_args(['--connect-timeout', '8']).connect_timeout == 8
+    for argv in (['--duration', '0'], ['--duration', '60'], ['--arms', 'left', 'left'],
+                 ['--connect-timeout', '0'], ['--connect-timeout', '60']):
         with pytest.raises(SystemExit):
             module.parse_args(argv)

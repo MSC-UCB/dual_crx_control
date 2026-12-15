@@ -17,9 +17,11 @@ and recordings with HTML reports. The admittance hand-guiding GUI predates this 
 and is planned to move to its own package, `dual_crx_admittance`
 ([#7](https://github.com/MSC-UCB/dual_crx_control/issues/7)).
 
-**Start with [realtime scheduling](#first-realtime-scheduling)**: a one-time PC
-setup, to be done before installing and testing. Then try everything in **mock mode**
-(no robot) first. All commands are for a Linux or WSL Bash terminal.
+**Start with the two one-time PC settings**:
+[realtime scheduling](#first-realtime-scheduling) and the
+[UDP receive buffer](#first-udp-receive-buffer), to be done before installing and
+testing. Then try everything in **mock mode** (no robot) first. All commands are for
+a Linux or WSL Bash terminal.
 
 ![Dual CRX control system overview](docs/images/robot_overview.png)
 
@@ -81,6 +83,32 @@ Successful set up FIFO RT scheduling policy with priority 50
 
 If it logs `Could not enable FIFO RT scheduling policy` instead, the setup is
 missing or you have not logged in again. Fix that before testing on real robots.
+
+## First: UDP receive buffer
+
+Do this once per PC as well. It lets a newly started node (a script, a check,
+teleoperation) get its data right away
+([#13](https://github.com/MSC-UCB/dual_crx_control/issues/13)).
+
+```bash
+echo 'net.core.rmem_default=4194304' | sudo tee /etc/sysctl.d/60-ros2-udp-receive-buffer.conf
+sudo sysctl --system
+```
+
+Check: `sysctl net.core.rmem_default` prints `4194304`. Restart any running launch;
+the setting applies to processes started afterwards.
+
+Why: when a node starts, every running node sends it the list of its topics and
+services (about 190 in this launch). Linux's default 208 KB receive buffer drops part
+of that burst, and Fast DDS repeats lost parts only once per second. The node then
+receives its first `joint_states` 1–3 s late. Measured in mock over 16 node starts:
+
+| | Default 208 KB | 4 MB |
+| --- | --- | --- |
+| UDP datagrams dropped per node start | 290–540 | 0 |
+| First `joint_states` message after | 0.3–1.5 s | 0.2–0.5 s |
+
+`check_hardware.py` reports this time as `global/first_message` and warns above 1 s.
 
 ## Install and build
 

@@ -34,7 +34,8 @@ ros2 launch dual_crx_control dual_arm.launch.py mock:=false read_only:=true rviz
 ros2 run dual_crx_control check_hardware.py
 ```
 
-It listens for 3 s, prints one line per check, saves a report and exits 1 on any FAIL.
+It waits for the first message of every stream (up to 5 s), listens for 3 s, prints
+one line per check, saves a report and exits 1 on any FAIL.
 
 | Check | Pass | If not |
 | --- | --- | --- |
@@ -46,6 +47,7 @@ It listens for 3 s, prints one line per check, saves a report and exits 1 on any
 | `still` | < 0.1° joint travel | Someone moved the arm, or it drifts |
 | `force` | every axis < 10 N at rest; WARN if all exactly 0 | Contact, cable pull, payload schedule |
 | `controller` (info) | `speed_clamp_limit` 1000 | Compare with the pendant |
+| `first_message` | all streams within 1 s | Set the [UDP receive buffer](../../README.md#first-udp-receive-buffer) |
 
 If in doubt, compare `joints_deg` with the pendant (ROS J3 = pendant J3 + pendant J2).
 Stop this launch before step 2.

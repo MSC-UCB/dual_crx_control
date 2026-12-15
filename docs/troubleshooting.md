@@ -24,6 +24,7 @@ ros2 topic echo /crx5ia/interpolation/state
 | All nodes hang silently, spawners print `Failed to acquire lock`, `ros2 node list` hangs | Stale Fast DDS shared-memory file. Find it with `find /dev/shm -maxdepth 1 -user $USER -name 'fastrtps_port*' -size 0 ! -name '*_el'`, check `fuser -v <file>`, stop the holders (often a stuck `ros2 daemon`), then delete it and its `sem.fastrtps_port<N>_mutex`. No reboot needed |
 | `Payload check failed; the driver was not started` | Controller schedule differs from `config/payload.yaml` ([details](hardware/fanuc_controller_status.md#payload-schedule-check)) |
 | `Cannot Execute TP program` | Pendant not in AUTO, alarm active, pendant ON, or a TP program running ([details](hardware/fanuc_controller_status.md#launch-fails-or-motion_possible-stays-false)) |
+| A newly started script gets its first data 1–3 s late; `check_hardware.py` warns `slow discovery` | UDP receive buffer not set on this PC ([setup](../README.md#first-udp-receive-buffer)) |
 | `kill -INT` does not stop a launch started from a script | Background `&` without job control ignores SIGINT; use `set -m` ([details](usage/launch_files.md#starting-a-launch-from-a-script-or-agent)) |
 
 ## No motion

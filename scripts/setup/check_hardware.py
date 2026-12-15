@@ -14,7 +14,11 @@ power, joint_states and wrench rates, force at rest and whether the arms stay
 still; with --expect-motion also motion_possible, the collision limiter and the
 interpolator. Prints one line per check, saves report.txt and report.json to
 runs/<time>_check_hardware/, and exits 1 on any FAIL (0 otherwise).
-Keep the arms still and untouched during the window.
+
+The 3 s window starts when every stream has delivered its first message. A new
+node needs 0.2-3 s for that; the check waits up to --connect-timeout (5 s) and
+reports the time as global/first_message. Keep the arms still and untouched
+until the report is printed.
 """
 import argparse
 import math
@@ -29,7 +33,10 @@ def parse_args(argv=None):
     defaults = Options()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--arms', nargs='+', choices=('left', 'right'), default=list(defaults.arms))
-    parser.add_argument('--duration', type=float, default=defaults.duration, help='Listening window [s]')
+    parser.add_argument('--duration', type=float, default=defaults.duration,
+                        help='Listening window [s], counted from the first message of every stream')
+    parser.add_argument('--connect-timeout', type=float, default=defaults.connect_timeout,
+                        help='Longest wait [s] for those first messages before the window starts')
     parser.add_argument('--expect-motion', action='store_true',
                         help='Require motion_possible, the collision limiter and the interpolator')
     parser.add_argument('--min-rate-hz', type=float, default=defaults.min_rate_hz)
@@ -38,11 +45,12 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if len(set(args.arms)) != len(args.arms):
         parser.error('--arms must be distinct')
-    for name in ('duration', 'min_rate_hz', 'force_warn_n'):
+    for name in ('duration', 'connect_timeout', 'min_rate_hz', 'force_warn_n'):
         if not math.isfinite(getattr(args, name)) or getattr(args, name) <= 0:
             parser.error(f'--{name.replace("_", "-")} must be finite and positive')
-    if args.duration > 30:
-        parser.error('--duration is limited to 30 s')
+    for name in ('duration', 'connect_timeout'):
+        if getattr(args, name) > 30:
+            parser.error(f'--{name.replace("_", "-")} is limited to 30 s')
     return args
 
 
@@ -52,9 +60,10 @@ def main(argv=None):
 
     args = parse_args(remove_ros_args(sys.argv if argv is None else argv)[1:])
     options = Options(arms=tuple(s for s in ('left', 'right') if s in args.arms), duration=args.duration,
-                      expect_motion=args.expect_motion, min_rate_hz=args.min_rate_hz,
-                      force_warn_n=args.force_warn_n)
-    print(f'Listening {options.duration:g} s on {", ".join(options.arms)} '
+                      connect_timeout=args.connect_timeout, expect_motion=args.expect_motion,
+                      min_rate_hz=args.min_rate_hz, force_warn_n=args.force_warn_n)
+    print(f'Waiting for the first messages (up to {options.connect_timeout:g} s), then listening '
+          f'{options.duration:g} s on {", ".join(options.arms)} '
           f'({"motion" if options.expect_motion else "read-only"} expectations)...', flush=True)
     rclpy.init()
     try:

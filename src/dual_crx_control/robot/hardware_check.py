@@ -1,7 +1,8 @@
 """Read-only health check of the physical CRX arms through a running launch.
 
 The node only subscribes: it never publishes, calls services or sets parameters,
-so it cannot move the robot. It listens for a fixed window, then evaluates:
+so it cannot move the robot. It waits for the first message of every stream
+(a new node needs 0.2-3 s to be discovered), listens for a fixed window, then evaluates:
 
 per arm   connection_status, robot_status, robot_status_ext, joint_states, wrench
 global    collision limiter state and interpolation state, when they run
@@ -16,12 +17,15 @@ import numpy as np
 OK, INFO, WARN, FAIL = 'OK', 'INFO', 'WARN', 'FAIL'
 CONTACT_STOP_MODES = {0: 'NONE', 1: 'SAFE', 2: 'STOP', 3: 'DSBL', 4: 'ESCP'}
 BLOCKING_LIMITER_STATES = ('TRIPPED', 'STOP_FAILED')
+ARM_STREAMS = ('connection_status', 'robot_status', 'robot_status_ext', 'joint_states', 'wrench')
 
 
 @dataclass
 class Options:
     arms: tuple = ('left', 'right')
-    duration: float = 3.0
+    duration: float = 3.0           # listening window, counted from the first message of every stream
+    connect_timeout: float = 5.0    # longest wait for those first messages before the window starts
+    slow_connect_sec: float = 1.0   # first messages later than this are a WARN (discovery data was lost)
     expect_motion: bool = False      # motion launch: motion_possible, limiter and interpolator required
     min_rate_hz: float = 50.0        # joint_states / wrench rate below this is a WARN
     stale_sec: float = 0.5           # newest joint_states / wrench older than this is a FAIL
@@ -44,12 +48,20 @@ def rate(times):
     return (len(times) - 1) / (times[-1] - times[0])
 
 
+def expected_streams(options):
+    """Streams whose first message the check waits for before its window starts."""
+    names = [f'{side}/{stream}' for side in options.arms for stream in ARM_STREAMS]
+    return names + (['limiter', 'interpolation'] if options.expect_motion else [])
+
+
 def evaluate(data, options, now):
     """Return a list of Check from collected samples.
 
     data[side] holds 'connection' / 'status' / 'status_ext' (latest field dict or
     None), 'joints' [(t, {name: rad})] and 'wrench' [(t, (fx, fy, fz), (tx, ty, tz))];
     data['limiter'] and data['interpolation'] are the latest state strings or None.
+    data['first_message'] (optional) maps stream names from expected_streams() to
+    seconds from subscribing to their first message.
     Times are monotonic seconds comparable with `now`.
     """
     checks = []
@@ -116,7 +128,25 @@ def evaluate(data, options, now):
             ready = name == ('ARMED' if key == 'limiter' else 'ACTIVE')
             add('global', key, FAIL if name in blocking else OK if ready
                 else WARN if options.expect_motion else INFO, state)
+    checks.extend(_first_message_checks(data.get('first_message'), options))
     return checks
+
+
+def _first_message_checks(first, options):
+    """How long the new node waited for data; missing streams already FAIL in their own check."""
+    if first is None:
+        return []
+    expected = expected_streams(options)
+    missing = [name for name in expected if name not in first]
+    if missing:
+        return [Check('global', 'first_message', INFO,
+                      f'waited {options.connect_timeout:g} s; nothing from ' + ', '.join(missing))]
+    slowest = max(expected, key=first.get)
+    if first[slowest] <= options.slow_connect_sec:
+        return [Check('global', 'first_message', OK, f'all streams within {first[slowest]:.2f} s')]
+    return [Check('global', 'first_message', WARN,
+                  f'all streams within {first[slowest]:.2f} s (last: {slowest}); slow discovery, '
+                  'see README "First: UDP receive buffer"')]
 
 
 def _joint_checks(side, samples, options, now):
@@ -188,7 +218,8 @@ def report_json(checks, options, extra=None):
 # ---- ROS collector ---------------------------------------------------------
 
 def collect(options):
-    """Subscribe for options.duration seconds; return (data, now). Requires rclpy.init()."""
+    """Wait for the first message of every expected stream (at most options.connect_timeout),
+    then listen for options.duration seconds; return (data, now). Requires rclpy.init()."""
     from functools import partial
     import time
 
@@ -205,8 +236,13 @@ def collect(options):
 
     data = {side: {'connection': None, 'status': None, 'status_ext': None, 'joints': [], 'wrench': []}
             for side in options.arms}
-    data.update(limiter=None, interpolation=None)
+    first = {}
+    data.update(limiter=None, interpolation=None, first_message=first)
     node = Node('hardware_check')
+    subscribed_at = time.monotonic()
+
+    def seen(name):
+        first.setdefault(name, time.monotonic() - subscribed_at)
     fields = {
         'connection': (ConnectionStatus, 'fanuc_gpio_controller/connection_status', ('is_connected',)),
         'status': (RobotStatus, 'fanuc_gpio_controller/robot_status',
@@ -216,18 +252,22 @@ def collect(options):
                         'speed_clamp_limit', 'control_mode')),
     }
 
-    def latest(side, key, names, message):
+    def latest(side, key, names, suffix, message):
+        seen(f'{side}/{suffix.rsplit("/", 1)[-1]}')
         data[side][key] = {name: getattr(message, name) for name in names}
 
     def joints(side, message):
+        seen(f'{side}/joint_states')
         if len(message.name) == len(message.position):
             data[side]['joints'].append((time.monotonic(), dict(zip(message.name, message.position))))
 
     def wrench(side, message):
+        seen(f'{side}/wrench')
         f, t = message.wrench.force, message.wrench.torque
         data[side]['wrench'].append((time.monotonic(), (f.x, f.y, f.z), (t.x, t.y, t.z)))
 
     def state(key, message):
+        seen(key)
         data[key] = message.data
 
     # Best-effort volatile subscriptions match any publisher; latched states need transient local.
@@ -235,16 +275,21 @@ def collect(options):
                          durability=DurabilityPolicy.TRANSIENT_LOCAL)
     for side in options.arms:
         for key, (kind, suffix, names) in fields.items():
-            node.create_subscription(kind, arm_topic(side, suffix), partial(latest, side, key, names),
-                                     qos_profile_sensor_data)
+            node.create_subscription(kind, arm_topic(side, suffix),
+                                     partial(latest, side, key, names, suffix), qos_profile_sensor_data)
         node.create_subscription(JointState, arm_topic(side, 'joint_states'), partial(joints, side),
                                  qos_profile_sensor_data)
         node.create_subscription(WrenchStamped, arm_topic(side, 'force_torque_sensor_broadcaster/wrench'),
                                  partial(wrench, side), qos_profile_sensor_data)
     node.create_subscription(String, LIMITER_STATE_TOPIC, partial(state, 'limiter'), latched)
     node.create_subscription(String, INTERPOLATION_STATE_TOPIC, partial(state, 'interpolation'), latched)
-    end = time.monotonic() + options.duration
+    expected = expected_streams(options)
     try:
+        # A new node is discovered 0.2-3 s after it starts; the window must not begin before that.
+        connect_end = subscribed_at + options.connect_timeout
+        while rclpy.ok() and time.monotonic() < connect_end and any(name not in first for name in expected):
+            rclpy.spin_once(node, timeout_sec=.05)
+        end = time.monotonic() + options.duration
         while rclpy.ok() and time.monotonic() < end:
             rclpy.spin_once(node, timeout_sec=.05)
         for side in options.arms:
