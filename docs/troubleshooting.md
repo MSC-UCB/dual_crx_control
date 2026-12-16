@@ -25,6 +25,7 @@ ros2 topic echo /crx5ia/interpolation/state
 | `Payload check failed; the driver was not started` | Controller schedule differs from `config/payload.yaml` ([details](hardware/fanuc_controller_status.md#payload-schedule-check)) |
 | `Cannot Execute TP program` | Pendant not in AUTO, alarm active, pendant ON, or a TP program running ([details](hardware/fanuc_controller_status.md#launch-fails-or-motion_possible-stays-false)) |
 | A newly started script gets its first data 1–3 s late; `check_hardware.py` warns `slow discovery` | UDP receive buffer not set on this PC ([setup](../README.md#first-udp-receive-buffer)) |
+| Feedback of both arms stops for 0.33 s when a node starts: `joint feedback stale` on both arms, limiter `DEGRADED`, then `ACTIVE` again; `check_hardware.py` warns `fastdds_shm_fix` | Fast DDS without the shared-memory fix, or a process started before it was installed ([setup](../README.md#first-fast-dds-shared-memory-fix)) |
 | `kill -INT` does not stop a launch started from a script | Background `&` without job control ignores SIGINT; use `set -m` ([details](usage/launch_files.md#starting-a-launch-from-a-script-or-agent)) |
 
 ## No motion

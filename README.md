@@ -17,10 +17,11 @@ and recordings with HTML reports. The admittance hand-guiding GUI predates this 
 and is planned to move to its own package, `dual_crx_admittance`
 ([#7](https://github.com/MSC-UCB/dual_crx_control/issues/7)).
 
-**Start with the two one-time PC settings**:
-[realtime scheduling](#first-realtime-scheduling) and the
-[UDP receive buffer](#first-udp-receive-buffer), to be done before installing and
-testing. Then try everything in **mock mode** (no robot) first. All commands are for
+**Start with the three one-time PC settings**:
+[realtime scheduling](#first-realtime-scheduling), the
+[UDP receive buffer](#first-udp-receive-buffer) and the
+[Fast DDS shared-memory fix](#first-fast-dds-shared-memory-fix), to be done before
+installing and testing. Then try everything in **mock mode** (no robot) first. All commands are for
 a Linux or WSL Bash terminal.
 
 ![Dual CRX control system overview](docs/images/robot_overview.png)
@@ -109,6 +110,56 @@ receives its first `joint_states` 1–3 s late. Measured in mock over 16 node st
 | First `joint_states` message after | 0.3–1.5 s | 0.2–0.5 s |
 
 `check_hardware.py` reports this time as `global/first_message` and warns above 1 s.
+
+## First: Fast DDS shared-memory fix
+
+Do this once per PC as well, for all users of the PC at once. Without it, when a
+node starts (a script, a check, teleoperation), the feedback of **both arms**
+sometimes stops for 0.33 s: the gate goes `WAIT`, the limiter `DEGRADED`, and during
+motion the interpolator brakes the arms to rest
+([#14](https://github.com/MSC-UCB/dual_crx_control/issues/14)).
+
+The cause is a bug in Fast DDS 2.14 (the ROS 2 Jazzy middleware): the first time a
+process sends to another process over shared memory, it can wait 333 ms while
+holding locks that the arm drivers need. Upstream fixed it in
+[eProsima/Fast-DDS#6559](https://github.com/eProsima/Fast-DDS/pull/6559), but not
+in the 2.14 releases that Jazzy uses. This repository provides the official
+`ros-jazzy-fastrtps` 2.14.7 package with only `libfastrtps.so.2.14.7` rebuilt with
+that fix (Ubuntu 24.04, amd64), version `2.14.7-1noble.20260911.035053+shmfix1`.
+
+Stop all ROS processes on the PC first (`pgrep -a ros2; pgrep -a ros2_control_no`
+also shows other users' processes; ask them before stopping anything). Then:
+
+```bash
+wget https://github.com/MSC-UCB/dual_crx_control/releases/download/fastdds-2.14.7-shmfix1/ros-jazzy-fastrtps_2.14.7-1noble.20260911.035053+shmfix1_amd64.deb
+sha256sum ros-jazzy-fastrtps_*shmfix1_amd64.deb   # must print 0f741511378ab70360bb2019d7707f1f342e79f8f76e6d06b5fccbc90cf65757
+sudo dpkg -i ros-jazzy-fastrtps_*shmfix1_amd64.deb
+sudo apt-mark hold ros-jazzy-fastrtps
+ros2 daemon stop
+```
+
+Every user who has used ROS on this PC runs `ros2 daemon stop` once; a process that
+was started before the install keeps the old library until it restarts.
+
+Check: `dpkg-query -W ros-jazzy-fastrtps` prints a version ending in `+shmfix1`,
+and `check_hardware.py` reports `global/fastdds_shm_fix` as OK (it warns while the
+fix is missing or a running process still uses the old library).
+
+`apt-mark hold` keeps `apt upgrade` from replacing the package. Remove the hold
+(`sudo apt-mark unhold ros-jazzy-fastrtps`, then `sudo apt install ros-jazzy-fastrtps`)
+only once an official Jazzy release of Fast DDS contains the fix. To undo the fix,
+remove the hold and install the official package again.
+
+Measured on the real arms over 400 node starts, arms at rest:
+
+| | Fast DDS 2.14.6 (official) | 2.14.7 + fix |
+| --- | --- | --- |
+| Both arms stalled (limiter `DEGRADED`) | 11 | 0 |
+| 333 ms waits in the started nodes | 74 | 0 |
+| First message 0.3–0.6 s after subscribing | 55 | 2 |
+
+The 1° sine test tracks as before (delay 87–89 ms). Release with the package:
+[fastdds-2.14.7-shmfix1](https://github.com/MSC-UCB/dual_crx_control/releases/tag/fastdds-2.14.7-shmfix1).
 
 ## Install and build
 

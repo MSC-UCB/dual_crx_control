@@ -5,7 +5,8 @@ so it cannot move the robot. It waits for the first message of every stream
 (a new node needs 0.2-3 s to be discovered), listens for a fixed window, then evaluates:
 
 per arm   connection_status, robot_status, robot_status_ext, joint_states, wrench
-global    collision limiter state and interpolation state, when they run
+global    collision limiter state and interpolation state, when they run;
+          whether the installed Fast DDS has the shared-memory fix (issue #14)
 
 evaluate() is independent of ROS so the rules can be tested offline.
 """
@@ -18,6 +19,8 @@ OK, INFO, WARN, FAIL = 'OK', 'INFO', 'WARN', 'FAIL'
 CONTACT_STOP_MODES = {0: 'NONE', 1: 'SAFE', 2: 'STOP', 3: 'DSBL', 4: 'ESCP'}
 BLOCKING_LIMITER_STATES = ('TRIPPED', 'STOP_FAILED')
 ARM_STREAMS = ('connection_status', 'robot_status', 'robot_status_ext', 'joint_states', 'wrench')
+FASTDDS_FIX_TAG = 'shmfix'        # version suffix of the patched ros-<distro>-fastrtps deb
+FASTDDS_FIX_HINT = 'see README "First: Fast DDS shared-memory fix"'
 
 
 @dataclass
@@ -62,6 +65,7 @@ def evaluate(data, options, now):
     data['limiter'] and data['interpolation'] are the latest state strings or None.
     data['first_message'] (optional) maps stream names from expected_streams() to
     seconds from subscribing to their first message.
+    data['fastdds'] (optional) is the dict from fastdds_info().
     Times are monotonic seconds comparable with `now`.
     """
     checks = []
@@ -129,7 +133,34 @@ def evaluate(data, options, now):
             add('global', key, FAIL if name in blocking else OK if ready
                 else WARN if options.expect_motion else INFO, state)
     checks.extend(_first_message_checks(data.get('first_message'), options))
+    checks.extend(_fastdds_checks(data.get('fastdds')))
     return checks
+
+
+def _fastdds_checks(info):
+    """Without the patched Fast DDS both arms can stop 0.33 s when any node starts (issue #14)."""
+    if info is None:
+        return []
+    package, version = info['package'], info.get('version')
+    if not version:
+        return [Check('global', 'fastdds_shm_fix', WARN,
+                      f'{package} is not installed as a deb, or dpkg-query failed; cannot tell whether '
+                      f'the shared-memory fix is in; {FASTDDS_FIX_HINT}')]
+    if FASTDDS_FIX_TAG not in version:
+        return [Check('global', 'fastdds_shm_fix', WARN,
+                      f'{package} {version} lacks the shared-memory fix: both arms can stop 0.33 s '
+                      f'when a node starts; {FASTDDS_FIX_HINT}')]
+    loaded, stale = info.get('loaded'), info.get('stale_pids') or []
+    if loaded and not loaded.startswith(info['system_dir']):
+        return [Check('global', 'fastdds_shm_fix', WARN,
+                      f'{package} {version} is installed, but this process loaded {loaded} '
+                      '(LD_LIBRARY_PATH or a workspace build of Fast DDS?)')]
+    if stale:
+        return [Check('global', 'fastdds_shm_fix', WARN,
+                      f'{package} {version} is installed, but {len(stale)} running process(es) still use '
+                      f'the library it replaced (pid {", ".join(map(str, stale[:5]))}'
+                      f'{", ..." if len(stale) > 5 else ""}): restart them')]
+    return [Check('global', 'fastdds_shm_fix', OK, f'{package} {version}')]
 
 
 def _first_message_checks(first, options):
@@ -217,6 +248,36 @@ def report_json(checks, options, extra=None):
 
 # ---- ROS collector ---------------------------------------------------------
 
+def fastdds_info():
+    """Installed version of ros-<distro>-fastrtps, the libfastrtps this process loaded, and the
+    processes of this user that still map a replaced (deleted) libfastrtps. Call after rclpy.init()."""
+    import os
+    from pathlib import Path
+    import subprocess
+
+    distro = os.environ.get('ROS_DISTRO', 'jazzy')
+    package = f'ros-{distro}-fastrtps'
+    try:
+        version = subprocess.run(['dpkg-query', '-W', '-f=${Version}', package], capture_output=True,
+                                 text=True, timeout=5).stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        version = None
+
+    def fastrtps_maps(pid):
+        try:
+            text = Path(f'/proc/{pid}/maps').read_text()
+        except OSError:          # other users' processes, or the process just exited
+            return []
+        return [line.split(None, 5)[5] for line in text.splitlines()
+                if '/libfastrtps.so' in line and len(line.split(None, 5)) == 6]
+
+    own = fastrtps_maps('self')
+    stale = sorted(int(p.name) for p in Path('/proc').iterdir() if p.name.isdigit()
+                   and int(p.name) != os.getpid() and any(m.endswith('(deleted)') for m in fastrtps_maps(p.name)))
+    return dict(package=package, version=version, loaded=own[0] if own else None,
+                system_dir=f'/opt/ros/{distro}/lib/', stale_pids=stale)
+
+
 def collect(options):
     """Wait for the first message of every expected stream (at most options.connect_timeout),
     then listen for options.duration seconds; return (data, now). Requires rclpy.init()."""
@@ -237,7 +298,7 @@ def collect(options):
     data = {side: {'connection': None, 'status': None, 'status_ext': None, 'joints': [], 'wrench': []}
             for side in options.arms}
     first = {}
-    data.update(limiter=None, interpolation=None, first_message=first)
+    data.update(limiter=None, interpolation=None, first_message=first, fastdds=fastdds_info())
     node = Node('hardware_check')
     subscribed_at = time.monotonic()
 

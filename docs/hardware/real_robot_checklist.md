@@ -48,6 +48,7 @@ one line per check, saves a report and exits 1 on any FAIL.
 | `force` | every axis < 10 N at rest; WARN if all exactly 0 | Contact, cable pull, payload schedule |
 | `controller` (info) | `speed_clamp_limit` 1000 | Compare with the pendant |
 | `first_message` | all streams within 1 s | Set the [UDP receive buffer](../../README.md#first-udp-receive-buffer) |
+| `fastdds_shm_fix` | installed version ends in `+shmfix1` | Install the [Fast DDS shared-memory fix](../../README.md#first-fast-dds-shared-memory-fix); restart processes started before it |
 
 If in doubt, compare `joints_deg` with the pendant (ROS J3 = pendant J3 + pendant J2).
 Stop this launch before step 2.

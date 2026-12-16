@@ -189,3 +189,27 @@ def test_cli_rejects_bad_arguments():
                  ['--connect-timeout', '0'], ['--connect-timeout', '60']):
         with pytest.raises(SystemExit):
             module.parse_args(argv)
+
+
+def fastdds(version='2.14.7-1noble.20260911.035053+shmfix1', loaded='/opt/ros/jazzy/lib/libfastrtps.so.2.14.7',
+            stale_pids=()):
+    return dict(package='ros-jazzy-fastrtps', version=version, loaded=loaded, system_dir='/opt/ros/jazzy/lib/',
+                stale_pids=list(stale_pids))
+
+
+def test_fastdds_shm_fix():
+    def check(**kwargs):
+        checks = evaluate(data(fastdds=fastdds(**kwargs)), Options(), NOW)
+        found = [c for c in checks if c.name == 'fastdds_shm_fix']
+        assert len(found) == 1
+        return found[0]
+
+    assert check().level == OK
+    assert check(loaded=None).level == OK                  # another RMW: the installed package still counts
+    unpatched = check(version='2.14.6-1noble.20260303.233638')
+    assert unpatched.level == WARN and '0.33 s' in unpatched.message and 'README' in unpatched.message
+    assert check(version=None).level == WARN
+    assert 'install/fastrtps' in check(loaded='/ws/install/fastrtps/lib/libfastrtps.so.2.14.7').message
+    stale = check(stale_pids=range(100, 107))
+    assert stale.level == WARN and 'pid 100, 101, 102, 103, 104, ...' in stale.message
+    assert levels(evaluate(data(), Options(), NOW), 'global', 'fastdds_shm_fix') == []

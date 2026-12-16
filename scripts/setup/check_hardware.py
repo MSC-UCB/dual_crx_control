@@ -11,7 +11,8 @@ Terminal 2:
 Only subscribes; it never publishes, calls services or sets parameters, so it
 cannot move the robot. Checks connection, E-stop, alarms, teach pendant, servo
 power, joint_states and wrench rates, force at rest and whether the arms stay
-still; with --expect-motion also motion_possible, the collision limiter and the
+still, and whether the installed Fast DDS has the shared-memory fix (README);
+with --expect-motion also motion_possible, the collision limiter and the
 interpolator. Prints one line per check, saves report.txt and report.json to
 runs/<time>_check_hardware/, and exits 1 on any FAIL (0 otherwise).
 
