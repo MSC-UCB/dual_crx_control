@@ -601,3 +601,26 @@ def test_unstamped_steps_advance_one_step_each():
     planner.target(_left(_joint1(1.)), zero, zero)
     positions = [planner.step()['left'][0] for _ in range(50)]
     assert np.all(np.diff(positions) > 0)
+
+
+@pytest.mark.parametrize('step', [1e-4, 1e-3, 1e-2])
+@pytest.mark.parametrize('due_offset', [.004, .0043])
+def test_exactly_periodic_velocity_stream_never_reverses(step, due_offset):
+    """Issue #9: 10 Hz q+v targets with exactly periodic stamps made one period swing the
+    velocity between -15x and +17x nominal (Ruckig's exact-duration profile from nearly on
+    the trajectory). After the first period the velocity stays near nominal."""
+    period = .1
+    planner = RuckigInterpolation(DT, target_timeout=3 * period, minimum_duration=period,
+                                  limits=planning_limits())
+    zero = _left(np.zeros(6))
+    nominal = step / period
+    velocities = []
+    for k in range(60 * 50):
+        t = k * DT
+        if k % 50 == 0:
+            planner.target(_left(_joint1((k // 50 + 1) * step)), planner.positions or zero,
+                           planner.velocity or zero, timestamp=t,
+                           target_velocities=_left(_joint1(nominal)), due=t + period + due_offset)
+        planner.step(t)
+        velocities.append(planner.velocity['left'][0])
+    assert np.min(velocities[50:]) > .9 * nominal

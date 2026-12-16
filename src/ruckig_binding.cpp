@@ -69,7 +69,8 @@ public:
   // Each joint plans on its own to the first point of that trajectory, at or after the
   // due time, that it can reach exactly on time (join_plan()); past its plan the joint
   // keeps the trajectory's constant acceleration, i.e. stays on it. A joint on the
-  // trajectory joins at the due time; one behind catches up, one ahead slows down. If
+  // trajectory joins at the due time; one behind catches up, one ahead slows down. The
+  // curve to the join point is the quintic when it is within the limits (on_time()). If
   // any joint cannot join within `horizon` after the due time, the arm falls back to
   // target() with the due state (time-synchronized, arriving whenever it can).
   // A single time-synchronized plan to the due state cannot do this: for a target in
@@ -81,7 +82,7 @@ public:
     if (!std::isfinite(due) || !std::isfinite(horizon) || horizon < 0.) {
       throw std::invalid_argument("Join due time must be finite and the horizon non-negative");
     }
-    std::array<std::optional<ruckig::Trajectory<1>>, 6> plans;
+    std::array<std::optional<Plan>, 6> plans;
     for (size_t j = 0; j < 6; ++j) {
       const size_t i = arm * 6 + j;
       initialize(i, start[j], velocity[j]);
@@ -166,12 +167,7 @@ public:
     for (size_t i = 0; i < 12; ++i) {
       if (joins_[i]) {
         joins_[i]->time += dt_;
-        std::array<double, 1> p, v, a;
-        size_t section;
-        joins_[i]->trajectory.at_time(joins_[i]->time, p, v, a, section);
-        position[i] = p[0];
-        velocity[i] = v[0];
-        acceleration[i] = a[0];
+        joins_[i]->plan.at(joins_[i]->time, position[i], velocity[i], acceleration[i]);
       }
     }
     // Joints that are neither planned nor joined (never targeted) hold their state.
@@ -194,8 +190,35 @@ private:
     double p, v, a;
   };
 
+  // One joint's plan to a state `duration` s ahead: the quintic through both boundary
+  // states, or (where that exceeds a limit) a Ruckig profile. Past its end it keeps the
+  // final acceleration, like a Ruckig trajectory.
+  struct Plan {
+    std::optional<ruckig::Trajectory<1>> profile;
+    std::array<double, 6> c {};  // quintic coefficients, position = sum c[k] t^k
+    double duration {0.};
+
+    void at(double t, double &p, double &v, double &a) const {
+      if (profile) {
+        std::array<double, 1> pp, vv, aa;
+        size_t section;
+        profile->at_time(t, pp, vv, aa, section);
+        p = pp[0];
+        v = vv[0];
+        a = aa[0];
+        return;
+      }
+      const double s = std::min(t, duration), past = t - s;
+      p = c[0] + s * (c[1] + s * (c[2] + s * (c[3] + s * (c[4] + s * c[5]))));
+      v = c[1] + s * (2. * c[2] + s * (3. * c[3] + s * (4. * c[4] + s * 5. * c[5])));
+      a = 2. * c[2] + s * (6. * c[3] + s * (12. * c[4] + s * 20. * c[5]));
+      p += past * (v + past * a / 2.);
+      v += past * a;
+    }
+  };
+
   struct Join {
-    ruckig::Trajectory<1> trajectory;
+    Plan plan;
     double time;
   };
 
@@ -251,10 +274,63 @@ private:
     return {rounded(goal.p + goal.v * t + goal.a * t * t / 2.), v, std::clamp(goal.a, -cap, cap)};
   }
 
+  // The quintic from joint i's current reference state to `goal` in `duration` s;
+  // nullopt if it exceeds the velocity, acceleration or jerk limit. With both boundary
+  // states fixed it is unique, and its correction is proportional to how far `goal` is
+  // from the current state's constant-acceleration extrapolation: a joint already on
+  // the target's trajectory stays exactly on it. Ruckig's profile for an exact duration
+  // is only one of the feasible ones; from (nearly) on the trajectory it can be a
+  // full-jerk loop that reverses the velocity (issue #9).
+  std::optional<Plan> quintic(size_t i, const State &goal, double duration) const {
+    const double T = duration, p0 = input_.current_position[i], v0 = input_.current_velocity[i],
+                 a0 = input_.current_acceleration[i];
+    const double dp = goal.p - (p0 + T * (v0 + T * a0 / 2.)), dv = goal.v - (v0 + T * a0), da = goal.a - a0;
+    Plan plan;
+    plan.duration = T;
+    plan.c = {p0, v0, a0 / 2., (10. * dp - 4. * dv * T + da * T * T / 2.) / (T * T * T),
+              (-15. * dp + 7. * dv * T - da * T * T) / (T * T * T * T),
+              (6. * dp - 3. * dv * T + da * T * T / 2.) / (T * T * T * T * T)};
+    const auto &c = plan.c;
+    if (!std::all_of(c.begin(), c.end(), [](double x) { return std::isfinite(x); })) {
+      return std::nullopt;
+    }
+    // Jerk is quadratic in t: its extremes are at the ends or the vertex.
+    const auto jerk = [&](double t) { return 6. * c[3] + t * (24. * c[4] + t * 60. * c[5]); };
+    double peak_jerk = std::max(std::abs(jerk(0.)), std::abs(jerk(T)));
+    if (c[5] != 0.) {
+      const double vertex = -c[4] / (5. * c[5]);
+      if (vertex > 0. && vertex < T) {
+        peak_jerk = std::max(peak_jerk, std::abs(jerk(vertex)));
+      }
+    }
+    if (peak_jerk > input_.max_jerk[i]) {
+      return std::nullopt;
+    }
+    // Acceleration and velocity at samples h apart: between two samples each can exceed
+    // the larger of them by at most (bound on its rate of change)·h/2.
+    constexpr int samples = 32;
+    const double h = T / samples;
+    for (int k = 0; k <= samples; ++k) {
+      double p, v, a;
+      plan.at(k * h, p, v, a);
+      if (std::abs(a) > input_.max_acceleration[i] - input_.max_jerk[i] * h / 2. ||
+          std::abs(v) > input_.max_velocity[i] - input_.max_acceleration[i] * h / 2.) {
+        return std::nullopt;
+      }
+    }
+    return plan;
+  }
+
   // Plan joint i on its own from its current reference state to `goal`, arriving
-  // exactly `duration` s later; nullopt if that duration is infeasible (too short, or
-  // in a gap of the feasible durations).
-  std::optional<ruckig::Trajectory<1>> on_time(size_t i, const State &goal, double duration) {
+  // exactly `duration` s later (quintic() when it stays within the limits, else Ruckig);
+  // nullopt if that duration is infeasible (too short, or in a gap of the feasible
+  // durations).
+  std::optional<Plan> on_time(size_t i, const State &goal, double duration) {
+    if (duration > 0.) {
+      if (auto plan = quintic(i, goal, duration)) {
+        return plan;
+      }
+    }
     ruckig::InputParameter<1> in;
     in.current_position[0] = input_.current_position[i];
     in.current_velocity[0] = input_.current_velocity[i];
@@ -273,13 +349,16 @@ private:
         trajectory.get_duration() > duration + 1e-9) {
       return std::nullopt;
     }
-    return trajectory;
+    Plan plan;
+    plan.profile = trajectory;
+    plan.duration = trajectory.get_duration();
+    return plan;
   }
 
   // Plan for the earliest s in [first, first + horizon], first = max(due, 0), (to
   // within 1 µs) at which joint i reaches the trajectory through `goal` (due at `due`)
   // exactly at s.
-  std::optional<ruckig::Trajectory<1>> join_plan(size_t i, const State &goal, double due, double horizon) {
+  std::optional<Plan> join_plan(size_t i, const State &goal, double due, double horizon) {
     const auto at = [&](double s) { return on_time(i, along(i, goal, s - due), s); };
     const double first = std::max(0., due);
     auto plan = at(first);

@@ -140,8 +140,8 @@ def test_join_lands_exactly_on_the_trajectory_from_behind_on_or_ahead(shift):
     times, errors = _on_trajectory(generator, 0, q_now, v_now, a, .014 + shift, 150)
     joined = np.abs(errors).max(axis=1) < 1e-9
     assert joined[-1] and times[np.argmax(joined)] < .2
-    if shift == 0.:
-        assert times[np.argmax(joined)] == pytest.approx(.014, abs=.002)
+    if shift == 0.:  # already on it: on it by the due time at the latest (the quintic stays on it)
+        assert times[np.argmax(joined)] <= .014 + .002
 
 
 def test_join_falls_back_to_a_synchronized_plan_beyond_the_horizon():
@@ -156,3 +156,52 @@ def test_join_falls_back_to_a_synchronized_plan_beyond_the_horizon():
     with pytest.raises(ValueError):
         generator.join(0, q, ZERO, ZERO, v, ZERO, .01, -1.)
 
+
+
+def test_a_joint_on_the_trajectory_stays_exactly_on_it():
+    """Issue #9: from (nearly) on a target's trajectory, Ruckig's profile for an exact duration
+    can be a full-jerk loop that reverses the velocity. The quintic through both states is the
+    trajectory itself, so a stream of targets on one constant-acceleration trajectory, 0.1 s
+    apart (10 Hz), converges onto it and stays there (Ruckig's profiles kept ~1e-4 rad off).
+    Each target replaces the plan 6 ms before its due time, so the start-up error shrinks
+    ~10x per target rather than at once."""
+    generator = Generator(.002, MAX_VELOCITY, MAX_ACCELERATION, MAX_JERK)
+    v = np.array([.3, -.2, 1e-3, 0., .4, -.25])
+    a = np.array([.05, .08, -.06, 0., -.1, 0.])
+    trajectory = lambda t: (v * t + a * t * t / 2, v + a * t)
+    q, w = trajectory(.106)
+    generator.join(0, q, ZERO, ZERO, w, a, .106, .25)  # due 0.106 s ahead, like a 10 Hz stream
+    t, errors = 0., []
+    for k in range(1, 30):
+        for _ in range(50):
+            t += .002
+            position = np.asarray(generator.step()[0])[:6]
+            errors.append((t, np.abs(position - trajectory(t)[0]).max()))
+        q, w = trajectory(t + .106)
+        generator.join(0, q, ZERO, ZERO, w, a, .106, .25)
+    errors = np.array(errors)
+    assert errors[errors[:, 0] > 1.5, 1].max() < 1e-9
+
+
+def test_on_time_joins_stay_within_the_limits():
+    """Random start states and targets near and far from the start's extrapolation: the
+    reference, sampled every 0.1 ms, keeps |v|, |a| and |jerk| within the limits, whether the
+    quintic or the Ruckig profile is used."""
+    vmax, amax, jmax = np.full(6, .5), np.full(6, 4.), np.full(6, 60.)
+    rng = np.random.default_rng(9)
+    dt = 1e-4
+    for _ in range(60):
+        generator = Generator(dt, vmax, amax, jmax)
+        T = rng.uniform(.01, .12)
+        v0 = rng.uniform(-.45, .45, 6)
+        v1 = np.clip(v0 + rng.normal(0, .05, 6), -.45, .45)
+        a1 = rng.uniform(-1., 1., 6)
+        # Residuals from tiny to about the quintic's own reach (jerk·T³/60).
+        scale = jmax * T**3 / 60 * 10.**rng.uniform(-12, .5, 6)
+        q1 = v0 * T + rng.choice([-1, 1], 6) * scale
+        generator.join(0, q1, ZERO, v0, v1, a1, T, .25)
+        states = np.array([np.asarray(generator.step())[:, :6] for _ in range(int(1.5 * T / dt))])
+        v, a = states[:, 1], states[:, 2]
+        assert np.all(np.abs(v) <= vmax * (1 + 1e-9))
+        assert np.all(np.abs(a) <= amax * (1 + 1e-9))
+        assert np.all(np.abs(np.diff(a, axis=0)) / dt <= jmax * (1 + 1e-6))
