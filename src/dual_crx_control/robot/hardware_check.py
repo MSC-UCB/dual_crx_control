@@ -20,7 +20,7 @@ CONTACT_STOP_MODES = {0: 'NONE', 1: 'SAFE', 2: 'STOP', 3: 'DSBL', 4: 'ESCP'}
 BLOCKING_LIMITER_STATES = ('TRIPPED', 'STOP_FAILED')
 ARM_STREAMS = ('connection_status', 'robot_status', 'robot_status_ext', 'joint_states', 'wrench')
 FASTDDS_FIX_TAG = 'shmfix'        # version suffix of the patched ros-<distro>-fastrtps deb
-FASTDDS_FIX_HINT = 'see README "First: Fast DDS shared-memory fix"'
+FASTDDS_FIX_HINT = 'see README "One-time PC setup"'
 
 
 @dataclass
@@ -177,7 +177,7 @@ def _first_message_checks(first, options):
         return [Check('global', 'first_message', OK, f'all streams within {first[slowest]:.2f} s')]
     return [Check('global', 'first_message', WARN,
                   f'all streams within {first[slowest]:.2f} s (last: {slowest}); slow discovery, '
-                  'see README "First: UDP receive buffer"')]
+                  'see README "One-time PC setup"')]
 
 
 def _joint_checks(side, samples, options, now):

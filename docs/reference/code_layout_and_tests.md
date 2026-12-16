@@ -1,5 +1,24 @@
 # Code layout, tests and tools
 
+## Scope
+
+This package is the lowest layer and does only control and safety.
+
+- **In scope:** the ROS 2 Jazzy connection to two FANUC CRX-5iA arms, a 500 Hz joint
+  interpolator, and the protection around it (motion gate, collision force limiter,
+  joint and derivative limits). Its only motion input is `/crx5ia/joint_targets`.
+- **Out of scope:** application-level control such as admittance / force control,
+  teleoperation retargeting, task logic and learning. These live in separate
+  packages that send targets to this one. Do not add them here.
+- **Boundary:** higher-layer packages may import this one, never the reverse. Their
+  checks are functional, not safety: this layer does not rely on them, and they do
+  not change its thresholds or limits.
+
+Also included, to bring up and test this layer: test trajectories, keyboard jogging,
+and recordings with HTML reports. The admittance hand-guiding GUI predates this scope
+and is planned to move to its own package, `dual_crx_admittance`
+([#7](https://github.com/MSC-UCB/dual_crx_control/issues/7)).
+
 ## Layout
 
 | Folder | Content |

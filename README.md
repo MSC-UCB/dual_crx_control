@@ -1,28 +1,18 @@
 # Dual CRX Control
 
-**Scope: this is the lowest layer, and it does only control and safety.**
+ROS 2 Jazzy control for two FANUC CRX-5iA arms: a 500 Hz joint interpolator and the
+protection around it (motion gate, collision force limiter, joint and derivative
+limits). Its only motion input is `/crx5ia/joint_targets`.
 
-- **In scope:** the ROS 2 Jazzy connection to two FANUC CRX-5iA arms, a 500 Hz joint
-  interpolator, and the protection around it (motion gate, collision force limiter,
-  joint and derivative limits). Its only motion input is `/crx5ia/joint_targets`.
-- **Out of scope:** application-level control such as admittance / force control,
-  teleoperation retargeting, task logic and learning. These live in separate
-  packages that send targets to this one. Do not add them here.
-- **Boundary:** higher-layer packages may import this one, never the reverse. Their
-  checks are functional, not safety: this layer does not rely on them, and they do
-  not change its thresholds or limits.
+**This is the lowest layer: control and safety only.** Application-level control
+(admittance, teleoperation retargeting, task logic, learning) belongs in separate
+packages that send targets here; do not add it to this one
+([scope](docs/reference/code_layout_and_tests.md#scope)). Test trajectories,
+keyboard jogging and recordings with HTML reports are included for bring-up.
 
-Also included, to bring up and test this layer: test trajectories, keyboard jogging,
-and recordings with HTML reports. The admittance hand-guiding GUI predates this scope
-and is planned to move to its own package, `dual_crx_admittance`
-([#7](https://github.com/MSC-UCB/dual_crx_control/issues/7)).
-
-**Start with the three one-time PC settings**:
-[realtime scheduling](#first-realtime-scheduling), the
-[UDP receive buffer](#first-udp-receive-buffer) and the
-[Fast DDS shared-memory fix](#first-fast-dds-shared-memory-fix), to be done before
-installing and testing. Then try everything in **mock mode** (no robot) first. All commands are for
-a Linux or WSL Bash terminal.
+Order: [one-time PC setup](#one-time-pc-setup) → [install](#install-and-build) →
+[mock](#quick-start-mock-no-robot) → [real robots](#real-robots). All commands are
+for a Linux or WSL Bash terminal.
 
 ![Dual CRX control system overview](docs/images/robot_overview.png)
 
@@ -37,33 +27,33 @@ Read this before moving a real robot.
   the real path is free (other arm, table, hand). Check the path yourself and start
   small (1° joint amplitude, 1–2 cm Cartesian).
 - **One control launch and one motion sender at a time.** Stop teleoperation and
-  other scripts before starting another. A launch refuses to start if another
-  stack already runs on the same ROS domain.
-- **Wait for `ACTIVE` before sending motion.**
-  `ros2 topic echo /crx5ia/interpolation/state` shows `ACTIVE`, or `WAIT: <reason>`
-  telling you what blocks motion.
-- **After an E-stop, alarm or pendant use**, Stream Motion ends and the launch must
-  be restarted ([details](docs/safety/safety_overview.md#after-a-stop)). **Stop every motion sender first**: a sender that is still
-  publishing moves the arm again as soon as the stream is back.
-- **Do not change the general override** on the pendant while ROS controls the arm:
-  it raises MOTN-606 and ends the stream.
+  other scripts before starting another.
+- **Wait for `ACTIVE` before sending motion:**
+  `ros2 topic echo /crx5ia/interpolation/state` shows `ACTIVE`, or `WAIT: <reason>`.
+- **After an E-stop, alarm or pendant use**, stop every motion sender, then restart
+  the launch ([details](docs/safety/safety_overview.md#after-a-stop)). A sender
+  still publishing moves the arm again as soon as the stream is back.
+- **Do not change the general override** on the pendant while ROS controls the arm
+  (MOTN-606 ends the stream).
 
-Protection layers, from strongest to weakest ([how they work together, what to do after a stop](docs/safety/safety_overview.md)):
+Protection layers: hardware E-stop, FANUC DCS contact stop, ROS collision limiter
+(20 N), motion gate ([how they work together](docs/safety/safety_overview.md)).
 
-| Layer | What it does |
-| --- | --- |
-| Hardware E-stop | The only real emergency stop |
-| FANUC DCS contact stop | Certified controller function; stops on joint torque (about 30–40 N at the tool with the current setting). [Details](docs/safety/fanuc_dcs_contact_stop.md) |
-| ROS collision limiter | Software; stops both arms if any flange force axis exceeds 20 N, latched until relaunch. [Details](docs/safety/ros_collision_limiter.md) |
-| Motion gate | The interpolator sends commands only while feedback, controller status and limiter are all OK. [Details](docs/safety/motion_gate.md) |
+## One-time PC setup
 
-## First: realtime scheduling
+Do these once per PC, before installing. What each does, checks and undo:
+[docs/setup/pc_setup.md](docs/setup/pc_setup.md).
 
-Do this once per PC, **before installing and testing**. It lets the 500 Hz
-`ros2_control` loop run with realtime priority. Without it the loop is an ordinary
-thread: cycles are sometimes late, and the arm follows about 8 ms later
-([#12](https://github.com/MSC-UCB/dual_crx_control/issues/12)). The setup does not
-change the kernel or any driver.
+Already done (add a row when you set up another PC):
+
+| PC (`hostname`) | 1. Realtime | 2. UDP buffer | 3. Fast DDS fix | Still needed per user |
+| --- | --- | --- | --- | --- |
+| `msc-crx-MS-7E56` | Mingrui Yu, 2026-12-15 | Mingrui Yu, 2026-12-15 | Mingrui Yu, 2026-12-15 | `sudo usermod -aG realtime $USER`, log out and back in; `ros2 daemon stop` once |
+
+On a PC listed here, run only the last column, then go to [install](#install-and-build).
+
+**1. Realtime scheduling** for the 500 Hz loop. Then **log out and back in**
+(`ulimit -r` prints `99`).
 
 ```bash
 sudo groupadd realtime
@@ -74,92 +64,26 @@ printf '%s\n' \
   | sudo tee /etc/security/limits.d/99-realtime.conf
 ```
 
-**Log out and back in.** Check in a new terminal: `ulimit -r` prints `99`.
-
-From then on every launch (mock or real) logs, once per arm:
-
-```
-Successful set up FIFO RT scheduling policy with priority 50
-```
-
-If it logs `Could not enable FIFO RT scheduling policy` instead, the setup is
-missing or you have not logged in again. Fix that before testing on real robots.
-
-## First: UDP receive buffer
-
-Do this once per PC as well. It lets a newly started node (a script, a check,
-teleoperation) get its data right away
-([#13](https://github.com/MSC-UCB/dual_crx_control/issues/13)).
+**2. UDP receive buffer**, so newly started nodes get data at once.
 
 ```bash
 echo 'net.core.rmem_default=4194304' | sudo tee /etc/sysctl.d/60-ros2-udp-receive-buffer.conf
 sudo sysctl --system
 ```
 
-Check: `sysctl net.core.rmem_default` prints `4194304`. Restart any running launch;
-the setting applies to processes started afterwards.
-
-Why: when a node starts, every running node sends it the list of its topics and
-services (about 190 in this launch). Linux's default 208 KB receive buffer drops part
-of that burst, and Fast DDS repeats lost parts only once per second. The node then
-receives its first `joint_states` 1–3 s late. Measured in mock over 16 node starts:
-
-| | Default 208 KB | 4 MB |
-| --- | --- | --- |
-| UDP datagrams dropped per node start | 290–540 | 0 |
-| First `joint_states` message after | 0.3–1.5 s | 0.2–0.5 s |
-
-`check_hardware.py` reports this time as `global/first_message` and warns above 1 s.
-
-## First: Fast DDS shared-memory fix
-
-Do this once per PC as well, for all users of the PC at once. Without it, when a
-node starts (a script, a check, teleoperation), the feedback of **both arms**
-sometimes stops for 0.33 s: the gate goes `WAIT`, the limiter `DEGRADED`, and during
-motion the interpolator brakes the arms to rest
-([#14](https://github.com/MSC-UCB/dual_crx_control/issues/14)).
-
-The cause is a bug in Fast DDS 2.14 (the ROS 2 Jazzy middleware): the first time a
-process sends to another process over shared memory, it can wait 333 ms while
-holding locks that the arm drivers need. Upstream fixed it in
-[eProsima/Fast-DDS#6559](https://github.com/eProsima/Fast-DDS/pull/6559), but not
-in the 2.14 releases that Jazzy uses. This repository provides the official
-`ros-jazzy-fastrtps` 2.14.7 package with only `libfastrtps.so.2.14.7` rebuilt with
-that fix (Ubuntu 24.04, amd64), version `2.14.7-1noble.20260911.035053+shmfix1`.
-
-Stop all ROS processes on the PC first (`pgrep -a ros2; pgrep -a ros2_control_no`
-also shows other users' processes; ask them before stopping anything). Then:
+**3. Fast DDS shared-memory fix**, against 0.33 s feedback stalls of both arms.
+Affects all users of the PC: stop every ROS process first (ask other users).
 
 ```bash
 wget https://github.com/MSC-UCB/dual_crx_control/releases/download/fastdds-2.14.7-shmfix1/ros-jazzy-fastrtps_2.14.7-1noble.20260911.035053+shmfix1_amd64.deb
 sha256sum ros-jazzy-fastrtps_*shmfix1_amd64.deb   # must print 0f741511378ab70360bb2019d7707f1f342e79f8f76e6d06b5fccbc90cf65757
 sudo dpkg -i ros-jazzy-fastrtps_*shmfix1_amd64.deb
 sudo apt-mark hold ros-jazzy-fastrtps
-ros2 daemon stop
+ros2 daemon stop   # every user who has used ROS on this PC runs this once
 ```
 
-Every user who has used ROS on this PC runs `ros2 daemon stop` once; a process that
-was started before the install keeps the old library until it restarts.
-
-Check: `dpkg-query -W ros-jazzy-fastrtps` prints a version ending in `+shmfix1`,
-and `check_hardware.py` reports `global/fastdds_shm_fix` as OK (it warns while the
-fix is missing or a running process still uses the old library).
-
-`apt-mark hold` keeps `apt upgrade` from replacing the package. Remove the hold
-(`sudo apt-mark unhold ros-jazzy-fastrtps`, then `sudo apt install ros-jazzy-fastrtps`)
-only once an official Jazzy release of Fast DDS contains the fix. To undo the fix,
-remove the hold and install the official package again.
-
-Measured on the real arms over 400 node starts, arms at rest:
-
-| | Fast DDS 2.14.6 (official) | 2.14.7 + fix |
-| --- | --- | --- |
-| Both arms stalled (limiter `DEGRADED`) | 11 | 0 |
-| 333 ms waits in the started nodes | 74 | 0 |
-| First message 0.3–0.6 s after subscribing | 55 | 2 |
-
-The 1° sine test tracks as before (delay 87–89 ms). Release with the package:
-[fastdds-2.14.7-shmfix1](https://github.com/MSC-UCB/dual_crx_control/releases/tag/fastdds-2.14.7-shmfix1).
+Check: every launch logs `Successful set up FIFO RT scheduling policy` once per arm,
+and `check_hardware.py` reports `first_message` and `fastdds_shm_fix` as OK.
 
 ## Install and build
 
@@ -187,37 +111,29 @@ source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 ```
 
-Check: `ros2 pkg executables dual_crx_control` lists `joint_sine.py`,
-`interpolation_node` and others.
-
 ## Quick start (mock, no robot)
 
-**Terminal 1**: start both simulated arms, the interpolator and RViz.
+**Terminal 1**: both simulated arms, the interpolator and RViz (`rviz:=false`
+without a display). The mock has no force data, so the limiter is turned off.
 
 ```bash
 ros2 launch dual_crx_control dual_arm.launch.py \
   mock:=true rviz:=true collision_force_limit:=false input_rate_hz:=50.0
 ```
 
-`collision_force_limit:=false` is needed in mock: the mock has no force data, so
-the limiter would never arm and motion would stay blocked. Use `rviz:=false`
-without a display. The launch itself sends no motion.
-
 ![Dual CRX in RViz](docs/images/robot_in_riviz.png)
 
-**Terminal 2**: a 1° sine on J1 of both arms. Press Enter when asked.
+**Terminal 2**: a 1° sine on J1 of both arms (`--rate` matches `input_rate_hz`).
+Press Enter when asked.
 
 ```bash
 ros2 run dual_crx_control joint_sine.py \
   --arms left right --joint 1 --amplitude-deg 1 --period 4 --duration 10 --rate 50
 ```
 
-The motion starts and ends at rest at the start pose. The run saves recordings and
-`report.html` to `runs/<time>_joint_sine/`. During the motion, `Ctrl+C` ramps
-smoothly back to the start; a second `Ctrl+C` stops sending at once. Stop the
-launch with `Ctrl+C` in terminal 1.
-
-`--rate` should match the launch's `input_rate_hz` (default 100).
+Recordings and `report.html` go to `runs/<time>_joint_sine/`. `Ctrl+C` during the
+motion ramps back to the start; a second `Ctrl+C` stops sending at once
+([details](docs/usage/motion_scripts.md)).
 
 ## Real robots
 
@@ -268,6 +184,8 @@ All script options: `ros2 run dual_crx_control <script> --help`.
 | Test trajectories, default pose, initial pose | [docs/usage/motion_scripts.md](docs/usage/motion_scripts.md) |
 | Keyboard, hand guiding, external teleoperation | [docs/usage/interactive_control.md](docs/usage/interactive_control.md) |
 | Recordings, reports, latency, live force | [docs/usage/recordings_and_reports.md](docs/usage/recordings_and_reports.md) |
+| **Setup** | |
+| One-time PC setup: what, why, checks, undo | [docs/setup/pc_setup.md](docs/setup/pc_setup.md) |
 | **Real robots** | |
 | Step-by-step real-robot checklist | [docs/hardware/real_robot_checklist.md](docs/hardware/real_robot_checklist.md) |
 | Controller status, override, payload check, alarms | [docs/hardware/fanuc_controller_status.md](docs/hardware/fanuc_controller_status.md) |

@@ -16,7 +16,7 @@ Source ROS and the workspace in every terminal.
 
 | Check | Expected |
 | --- | --- |
-| Realtime scheduling set up ([README](../../README.md#first-realtime-scheduling)): `ulimit -r` | `99` |
+| Realtime scheduling set up ([setup](../setup/pc_setup.md#realtime-scheduling)): `ulimit -r` | `99` |
 | No other stack: `pgrep -af "ros2 launch\|ros2_control_node"` | No output |
 | Pendant, both controllers | AUTO, teach pendant switch OFF, alarms reset, no TP program running |
 | Network: `ping 192.168.2.100` (left), `ping 192.168.1.100` (right) | Both answer |
@@ -47,8 +47,8 @@ one line per check, saves a report and exits 1 on any FAIL.
 | `still` | < 0.1° joint travel | Someone moved the arm, or it drifts |
 | `force` | every axis < 10 N at rest; WARN if all exactly 0 | Contact, cable pull, payload schedule |
 | `controller` (info) | `speed_clamp_limit` 1000 | Compare with the pendant |
-| `first_message` | all streams within 1 s | Set the [UDP receive buffer](../../README.md#first-udp-receive-buffer) |
-| `fastdds_shm_fix` | installed version ends in `+shmfix1` | Install the [Fast DDS shared-memory fix](../../README.md#first-fast-dds-shared-memory-fix); restart processes started before it |
+| `first_message` | all streams within 1 s | Set the [UDP receive buffer](../setup/pc_setup.md#udp-receive-buffer) |
+| `fastdds_shm_fix` | installed version ends in `+shmfix1` | Install the [Fast DDS shared-memory fix](../setup/pc_setup.md#fast-dds-shared-memory-fix); restart processes started before it |
 
 If in doubt, compare `joints_deg` with the pendant (ROS J3 = pendant J3 + pendant J2).
 Stop this launch before step 2.
