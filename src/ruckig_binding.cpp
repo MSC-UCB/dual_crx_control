@@ -485,7 +485,9 @@ std::tuple<Arm, Arm> stopping_envelope(const Arm &q, const Arm &v, const Arm &a,
   }
   // Not trajectory.get_position_extrema(): in ruckig 0.9.2 it includes Profile::pf,
   // which velocity-control profiles never set (reused heap memory gave 12 rad).
-  const auto &profiles = trajectory.get_profiles()[0];
+  // A copy: ruckig 0.9.2's get_profiles() returns by value, so a reference into it dangles
+  // (the -O2 build then reads freed memory and gets wrong envelopes).
+  const auto profiles = trajectory.get_profiles()[0];
   for (size_t j = 0; j < 6; ++j) {
     const auto &profile = profiles[j];
     for (size_t k = 0; k < 2 && profile.brake.duration > 0.; ++k) {
