@@ -59,6 +59,12 @@ FEASIBILITY_MARGIN = 1e-6
 # otherwise the arm plans time-synchronized to the target state (Generator.join()).
 # Correcting a 2 ms time-base jitter at 0.5 rad/s with jerk 1/3 takes ~0.1 s.
 JOIN_HORIZON_SEC = .25
+# A stamped step() that comes late advances the reference by the whole elapsed time (in
+# steps of dt), so the reference keeps to the wall clock and the targets' due times
+# (issue #10). Up to this much: a longer stall would jump the output by speed x stall,
+# and past the target timeout it would skip part of the brake. Beyond it the reference
+# advances one step and resumes from the new time (the reference then lags by the stall).
+MAX_CATCH_UP_SEC = .02
 
 
 def feasible_target_state(velocity, acceleration, max_velocity, max_acceleration, max_jerk):
@@ -99,6 +105,12 @@ class RuckigInterpolation:
         self.max_velocity, self.max_acceleration, self.max_jerk = (
             (MAX_VELOCITY, MAX_ACCELERATION, MAX_JERK) if limits is None else limits)
         self.generator = Generator(dt, self.max_velocity, self.max_acceleration, self.max_jerk)
+        self.dt = float(dt)
+        # Time of the generator's current reference state; plans start from it. Stamped
+        # steps advance it in whole steps of dt to the step timestamp (MAX_CATCH_UP_SEC).
+        self.clock = None
+        # Time the last step() did not catch up after a stall beyond MAX_CATCH_UP_SEC (s).
+        self.stall = 0.
         # Each new target arrives no earlier than this after it is planned (the
         # 'reach it one input period later' semantics); stops ignore it.
         self.minimum_duration = minimum_duration or 0.
@@ -171,8 +183,8 @@ class RuckigInterpolation:
         if self.target_timeout is None and any(
                 np.any(v) or np.any(a) for _, v, a, _ in prepared.values()):
             raise ValueError('targets in motion require a target timeout')
-        # A plan computed at the next step starts from the last output sample.
-        start = timestamp if self.last_step_time is None else self.last_step_time
+        # A plan computed at the next step starts from the current reference state.
+        start = timestamp if self.clock is None else self.clock
         if due is None:
             minimum_duration = self.minimum_duration
             due = timestamp + self.minimum_duration
@@ -236,6 +248,14 @@ class RuckigInterpolation:
                    and not np.any(np.abs(self.acceleration[side]) > 1e-9) for side in self.active)
 
     def step(self, timestamp=None):
+        """Advance the reference and return {side: q} for the active arms.
+
+        With a timestamp (the node passes its tick time) the reference follows that
+        clock: a tick that comes 1 ms or more late advances it by the elapsed whole steps
+        of dt, up to MAX_CATCH_UP_SEC, and one that comes early repeats the last output.
+        Without one, every call advances exactly one dt.
+        """
+        stamped = timestamp is not None
         timestamp = time.monotonic() if timestamp is None else float(timestamp)
         if not math.isfinite(timestamp):
             raise ValueError('Ruckig step timestamp must be finite')
@@ -244,7 +264,24 @@ class RuckigInterpolation:
                        if moving and timestamp - received >= self.target_timeout]
             if expired:
                 self.brake(expired)
-        positions, velocities, accelerations = self.generator.step()
+        self.stall = 0.
+        if not stamped or self.clock is None:
+            steps, clock = 1, timestamp
+        else:
+            steps = round((timestamp - self.clock) / self.dt)
+            if steps > round(MAX_CATCH_UP_SEC / self.dt):
+                # Too long to catch up: one step, and the reference lags by the rest.
+                self.stall = timestamp - self.clock - self.dt
+                steps, clock = 1, timestamp
+            elif steps <= 0 and self.active.issubset(self.positions):
+                self.last_step_time = timestamp  # early tick: the reference is already here
+                return {s: q.copy() for s, q in self.positions.items()}
+            else:
+                steps = max(1, steps)
+                clock = self.clock + steps * self.dt
+        for _ in range(steps):
+            positions, velocities, accelerations = self.generator.step()
+        self.clock = clock
         self.last_step_time = timestamp
         q = np.asarray(positions).reshape(2, 6)
         v = np.asarray(velocities).reshape(2, 6)

@@ -507,3 +507,97 @@ def test_due_time_sets_the_arrival_and_a_past_due_time_plans_at_once():
     np.testing.assert_allclose(out, q, atol=1e-12)
     with pytest.raises(ValueError):
         late.target(_left(q), zero, zero, timestamp=1., due=float('nan'))
+
+
+# ----- the reference follows the tick clock (issue #10) ------------------------
+
+def _stamped_sine_deviation(amplitude_deg, period, ticks, rate=100., window=(2.6, 3.6), duration=4.):
+    """Max |command - target sine one input period + 4 ms late| [deg] within `window`.
+
+    Stamped q+v+a targets of J1 (sent every 1/rate s, arriving 0.3 ms later, due at
+    stamp + 1/rate + 4 ms like the node) are planned at the given tick times.
+    """
+    f = lambda t: sine_offset(t, np.radians(amplitude_deg), period, duration, 1.)
+    planner = RuckigInterpolation(DT, target_timeout=3 / rate, minimum_duration=1 / rate,
+                                  limits=planning_limits())
+    zero = _left(np.zeros(6))
+    sent = np.arange(int(duration * rate)) / rate + .0003
+    k, deviation = 0, 0.
+    for tick in ticks:
+        while k < sent.size and sent[k] + .0003 <= tick:
+            s = sent[k]
+            v = (f(s + 1e-5) - f(s - 1e-5)) / 2e-5
+            a = (f(s + 1e-4) - 2 * f(s) + f(s - 1e-4)) / 1e-8
+            planner.target(_left(_joint1(f(s))), zero, zero, timestamp=tick, target_velocities=_left(_joint1(v)),
+                           target_accelerations=_left(_joint1(a)), due=s + 1 / rate + .004)
+            k += 1
+        q = planner.step(timestamp=tick)['left'][0]
+        if window[0] < tick < window[1]:
+            deviation = max(deviation, abs(q - f(tick - 1 / rate - .004)))
+    return np.degrees(deviation)
+
+
+def _jerk_use(amplitude_deg, period):
+    return np.radians(amplitude_deg) * (2 * np.pi / period) ** 3 / planning_limits()[2][0]
+
+
+@pytest.mark.parametrize('frequency, amplitude_deg', [(6, .0553), (6, .0583), (6, .07), (8, .0246)])
+def test_a_stalled_tick_does_not_leave_the_reference_behind(frequency, amplitude_deg):
+    """Hardware 2026-12-13 (#10): one 10.8 ms gap between ticks, at 0.76-0.96 of the jerk limit,
+    left the reference ~9 ms behind; joining back along the targets' constant-acceleration
+    extrapolation then locked into a 1.6x overshoot. The reference now catches up the gap."""
+    assert .75 < _jerk_use(amplitude_deg, 1 / frequency) < 1.
+    ticks = np.arange(DT, 4., DT)
+    ticks = ticks[(ticks < 2.) | (ticks >= 2.0108)]
+    assert _stamped_sine_deviation(amplitude_deg, 1 / frequency, ticks) < 1e-3
+
+
+def test_tick_jitter_and_skipped_ticks_keep_the_reference_on_time():
+    """Ticks 0-0.8 ms late and 2 % of them skipped: the reference stays on the wall clock
+    (the remaining deviation is the sample time itself, speed x up to 1 ms)."""
+    rng = np.random.default_rng(0)
+    ticks = np.arange(DT, 4., DT) + rng.uniform(0, .0008, int(round(4. / DT)) - 1)
+    ticks = ticks[rng.uniform(size=ticks.size) > .02]
+    assert _jerk_use(.07, 1 / 6) > .95
+    assert _stamped_sine_deviation(.07, 1 / 6, ticks) < .01
+    # 20 deg / 1.2 s: only its steady part (its 1 s envelope needs more than the jerk limit).
+    assert _stamped_sine_deviation(20., 1.2, ticks, window=(2.5, 3.)) < .1
+
+
+def test_catch_up_is_limited_and_an_early_tick_repeats_the_output():
+    zero = _left(np.zeros(6))
+    speed = .2
+    planner = RuckigInterpolation(DT, target_timeout=.1, minimum_duration=.01)
+    t = 0.
+    for k in range(200):  # 50 Hz ramp at constant speed
+        if k % 10 == 0:
+            planner.target(_left(_joint1(speed * t)), zero, zero, timestamp=t, due=t + .01,
+                           target_velocities=_left(_joint1(speed)))
+        t += DT
+        before = planner.step(timestamp=t)['left'][0]
+    assert planner.velocity['left'][0] == pytest.approx(speed, rel=1e-6)
+    # A 10 ms gap is caught up: five steps at once, the clock stays on the tick time.
+    t += .010
+    jump = planner.step(timestamp=t)['left'][0] - before
+    assert jump == pytest.approx(speed * .010, rel=1e-6) and planner.stall == 0.
+    assert planner.clock == pytest.approx(t, abs=1e-12)
+    # An early tick (less than half a step) repeats the output.
+    same = planner.step(timestamp=t + .0009)['left'][0]
+    assert same == before + jump and planner.clock == pytest.approx(t, abs=1e-12)
+    # A gap beyond MAX_CATCH_UP_SEC advances one step only and restarts the clock.
+    t += .050
+    one = planner.step(timestamp=t)['left'][0] - same
+    assert one == pytest.approx(speed * DT, rel=1e-6)
+    assert planner.stall == pytest.approx(.050 - DT, abs=1e-9) and planner.clock == t
+    t += DT
+    planner.step(timestamp=t)
+    assert planner.stall == 0. and planner.clock == pytest.approx(t, abs=1e-12)
+
+
+def test_unstamped_steps_advance_one_step_each():
+    """Without a timestamp every step() is one dt, however fast the calls come (D4)."""
+    zero = _left(np.zeros(6))
+    planner = RuckigInterpolation(DT)
+    planner.target(_left(_joint1(1.)), zero, zero)
+    positions = [planner.step()['left'][0] for _ in range(50)]
+    assert np.all(np.diff(positions) > 0)
