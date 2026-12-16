@@ -65,6 +65,14 @@ JOIN_HORIZON_SEC = .25
 # and past the target timeout it would skip part of the brake. Beyond it the reference
 # advances one step and resumes from the new time (the reference then lags by the stall).
 MAX_CATCH_UP_SEC = .02
+# An arm whose stamped q+v+a targets have all been joined late (or by the synchronized
+# fallback) for longer than this is reported by lagging(): its reference is not on the
+# targets' trajectory. That happens when the targets need more than the limits, or when
+# a stream that uses most of the jerk limit locks into late joins after lost targets
+# (issue #10, not fixed). Starting from rest takes up to ~0.3 s of late joins. Only
+# stamped targets with accelerations count: a q+v target (a = 0) is joined late by
+# design, and unstamped targets shift with their arrival jitter.
+LATE_JOIN_WARN_SEC = .5
 
 
 def feasible_target_state(velocity, acceleration, max_velocity, max_acceleration, max_jerk):
@@ -119,6 +127,8 @@ class RuckigInterpolation:
         self.targets = {}
         # Per arm: (time of the last target, whether that target ends in motion).
         self.last_target = {}
+        # Per arm: time of the first of the consecutive targets joined late (lagging()).
+        self.late_since = {}
         self.last_step_time = None
         self.positions = {}
         self.velocity = {}
@@ -185,6 +195,7 @@ class RuckigInterpolation:
             raise ValueError('targets in motion require a target timeout')
         # A plan computed at the next step starts from the current reference state.
         start = timestamp if self.clock is None else self.clock
+        stamped = due is not None
         if due is None:
             minimum_duration = self.minimum_duration
             due = timestamp + self.minimum_duration
@@ -196,9 +207,14 @@ class RuckigInterpolation:
         for side, (q, v, a, _) in prepared.items():
             moving = bool(np.any(v) or np.any(a))
             if moving:
-                self.generator.join(SIDES.index(side), q, positions[side], velocities[side], v, a,
-                                    due - start, JOIN_HORIZON_SEC)
+                late = self.generator.join(SIDES.index(side), q, positions[side], velocities[side], v, a,
+                                           due - start, JOIN_HORIZON_SEC)
+                if late > 0. and stamped and np.any(a):
+                    self.late_since.setdefault(side, timestamp)
+                else:
+                    self.late_since.pop(side, None)
             else:
+                self.late_since.pop(side, None)
                 # Only targets at rest use the (shared) minimum duration; setting it for a
                 # target in motion would re-stretch the other arm's running plan.
                 self.generator.set_minimum_duration(minimum_duration)
@@ -214,6 +230,7 @@ class RuckigInterpolation:
         for side in self.active if sides is None else sides:
             self.generator.brake(SIDES.index(side))
             self.targets[side] = None
+            self.late_since.pop(side, None)
             if side in self.last_target:
                 self.last_target[side] = (self.last_target[side][0], False)
 
@@ -239,8 +256,15 @@ class RuckigInterpolation:
                 raise ValueError('Ruckig hold positions must be finite six-joint vectors')
             self.generator.target(SIDES.index(side), q, zeros, zeros, zeros, zeros)
             self.targets[side] = q.copy()
+            self.late_since.pop(side, None)
             if side in self.last_target:
                 self.last_target[side] = (self.last_target[side][0], False)
+
+    def lagging(self, now):
+        """{side: seconds} for arms whose stamped q+v+a targets have all been joined late for
+        longer than LATE_JOIN_WARN_SEC (now on the target timestamps' clock)."""
+        return {side: now - since for side, since in self.late_since.items()
+                if now - since > LATE_JOIN_WARN_SEC}
 
     def finished(self):
         return all(side in self.velocity

@@ -406,6 +406,21 @@ class InterpolationNode(Node):
             return
         self.publish_step(now, now_ns)
 
+    def report_reference(self, now):
+        """Warn when the Ruckig reference falls behind its clock or off the targets' trajectory."""
+        from dual_crx_control.interpolation.ruckig import LATE_JOIN_WARN_SEC, MAX_CATCH_UP_SEC
+        if self.planner.stall:
+            self.get_logger().warning(
+                f'Output tick {1e3 * (self.planner.stall + 1 / OUTPUT_RATE_HZ):.1f} ms after the previous '
+                f'one (more than {1e3 * MAX_CATCH_UP_SEC:g} ms): the reference advanced one step and now '
+                f'lags its targets by {1e3 * self.planner.stall:.1f} ms', throttle_duration_sec=2.)
+        for side, seconds in self.planner.lagging(now).items():
+            self.get_logger().warning(
+                f'{side}: every q+v+a target for {seconds:.1f} s (> {LATE_JOIN_WARN_SEC:g} s) was joined late; '
+                'the reference is off the targets\' trajectory. The targets need more than the jerk or '
+                'acceleration limit, or the stream lost targets while using most of the jerk limit '
+                '(issue #10). Lower the targets\' jerk or check the target stream.', throttle_duration_sec=2.)
+
     def publish_step(self, now, now_ns):
         if not self.publishing():
             return
@@ -422,6 +437,8 @@ class InterpolationNode(Node):
         if any(not np.isfinite(q).all() for q in commands.values()):
             self.get_logger().warning('Nonfinite interpolation sample rejected.', throttle_duration_sec=2.)
             return
+        if self.method == 'ruckig':
+            self.report_reference(now)
         report = JointState()
         for side in self.active_arms:
             if side not in commands:

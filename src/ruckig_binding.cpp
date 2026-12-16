@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -73,30 +74,37 @@ public:
   // curve to the join point is the quintic when it is within the limits (on_time()). If
   // any joint cannot join within `horizon` after the due time, the arm falls back to
   // target() with the due state (time-synchronized, arriving whenever it can).
+  // Returns how late the arm joins: the latest joint's join time minus max(due, 0) in s
+  // (0 on time), or infinity after the fallback.
   // A single time-synchronized plan to the due state cannot do this: for a target in
   // motion the feasible durations have gaps, so asking for 1-2 ms more than the
   // optimum can stretch the plan to ~0.2 s (journal 2026-12-14/01, §9).
-  void join(size_t arm, const Arm &q, const Arm &start, const Arm &velocity,
-            const Arm &target_velocity, const Arm &target_acceleration, double due, double horizon) {
+  double join(size_t arm, const Arm &q, const Arm &start, const Arm &velocity,
+              const Arm &target_velocity, const Arm &target_acceleration, double due, double horizon) {
     check(arm, q, start, velocity, target_velocity, target_acceleration);
     if (!std::isfinite(due) || !std::isfinite(horizon) || horizon < 0.) {
       throw std::invalid_argument("Join due time must be finite and the horizon non-negative");
     }
     std::array<std::optional<Plan>, 6> plans;
+    double late = 0.;
     for (size_t j = 0; j < 6; ++j) {
       const size_t i = arm * 6 + j;
       initialize(i, start[j], velocity[j]);
-      plans[j] = join_plan(i, {q[j] - origins_[i], target_velocity[j], target_acceleration[j]}, due, horizon);
+      double joint_late = 0.;
+      plans[j] = join_plan(i, {q[j] - origins_[i], target_velocity[j], target_acceleration[j]}, due, horizon,
+                           joint_late);
       if (!plans[j]) {
         target(arm, q, start, velocity, target_velocity, target_acceleration);
-        return;
+        return std::numeric_limits<double>::infinity();
       }
+      late = std::max(late, joint_late);
     }
     for (size_t j = 0; j < 6; ++j) {
       const size_t i = arm * 6 + j;
       joins_[i] = Join {*plans[j], 0.};
       input_.enabled[i] = false;  // sampled from its own plan in step()
     }
+    return late;
   }
 
   // Bring one arm to rest from its current reference state as fast as the limits
@@ -357,11 +365,12 @@ private:
 
   // Plan for the earliest s in [first, first + horizon], first = max(due, 0), (to
   // within 1 µs) at which joint i reaches the trajectory through `goal` (due at `due`)
-  // exactly at s.
-  std::optional<Plan> join_plan(size_t i, const State &goal, double due, double horizon) {
+  // exactly at s; `late` = s - first.
+  std::optional<Plan> join_plan(size_t i, const State &goal, double due, double horizon, double &late) {
     const auto at = [&](double s) { return on_time(i, along(i, goal, s - due), s); };
     const double first = std::max(0., due);
     auto plan = at(first);
+    late = 0.;
     if (plan) {
       return plan;
     }
@@ -385,6 +394,7 @@ private:
         lo = mid;
       }
     }
+    late = hi - first;
     return plan;
   }
 

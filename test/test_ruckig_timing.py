@@ -624,3 +624,47 @@ def test_exactly_periodic_velocity_stream_never_reverses(step, due_offset):
         planner.step(t)
         velocities.append(planner.velocity['left'][0])
     assert np.min(velocities[50:]) > .9 * nominal
+
+
+def _first_lagging(amplitude_deg, period, order=2, lost=(), rate=100., duration=5.):
+    """Tick time at which lagging() first reports the left arm (None if never), for a stamped
+    J1 sine of q+v (order 1) or q+v+a (order 2) targets; targets with an index in `lost` are dropped."""
+    f = lambda t: sine_offset(t, np.radians(amplitude_deg), period, duration, 1.)
+    planner = RuckigInterpolation(DT, target_timeout=3 / rate, minimum_duration=1 / rate,
+                                  limits=planning_limits())
+    zero = _left(np.zeros(6))
+    sent = np.arange(int(duration * rate)) / rate + .0003
+    k = 0
+    for tick in np.arange(DT, duration, DT):
+        while k < sent.size and sent[k] + .0003 <= tick:
+            s = sent[k]
+            if k not in lost:
+                v = (f(s + 1e-5) - f(s - 1e-5)) / 2e-5
+                a = (f(s + 1e-4) - 2 * f(s) + f(s - 1e-4)) / 1e-8
+                planner.target(_left(_joint1(f(s))), zero, zero, timestamp=tick,
+                               target_velocities=_left(_joint1(v)),
+                               target_accelerations=_left(_joint1(a)) if order == 2 else None,
+                               due=s + 1 / rate + .004)
+            k += 1
+        planner.step(timestamp=tick)
+        if planner.lagging(tick):
+            return tick
+    return None
+
+
+def test_a_stream_locked_into_late_joins_is_reported():
+    """Two lost targets at 0.8 of the jerk limit still lock the join (issue #10, not fixed):
+    lagging() reports it once every target has been late for LATE_JOIN_WARN_SEC."""
+    from dual_crx_control.interpolation.ruckig import LATE_JOIN_WARN_SEC
+    assert _jerk_use(.0583, 1 / 6) == pytest.approx(.8, abs=.01)
+    reported = _first_lagging(.0583, 1 / 6, lost=(250, 251))
+    assert reported is not None and 2.5 + LATE_JOIN_WARN_SEC < reported < 3.5
+
+
+@pytest.mark.parametrize('amplitude_deg, period, order', [
+    (.0583, 1 / 6, 2),   # 0.8 of the jerk limit, nothing lost
+    (5., 1.2, 2),        # start from rest
+    (5., 1.2, 1),        # q+v at 100 Hz: every join is late by design (a = 0), not reported
+])
+def test_streams_on_their_trajectory_are_not_reported(amplitude_deg, period, order):
+    assert _first_lagging(amplitude_deg, period, order) is None
