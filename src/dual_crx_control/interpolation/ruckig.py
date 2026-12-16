@@ -98,9 +98,15 @@ class RuckigInterpolation:
     the arm's joints. Target velocities and accelerations, when given, are projected
     with feasible_target_state(); such a target in motion stands for the trajectory
     q + v·t + a·t²/2 around its due time, and each joint joins that trajectory as
-    soon as it can on time (Generator.join()). Past the end of a plan Ruckig
-    keeps the final acceleration, so a target in motion needs a successor within
-    `target_timeout`; otherwise the arm brakes to rest from its current state.
+    soon as it can on time (Generator.join(); the quintic through both states when it
+    is within the limits, so a joint already on the trajectory stays on it). Past the
+    end of a plan the reference keeps the final acceleration, so a target in motion
+    needs a successor within `target_timeout`; otherwise the arm brakes to rest from
+    its current state.
+
+    Plans start from the time of the current reference state (`clock`). With stamped
+    step() calls that clock follows the step timestamps (see step()), so a late tick
+    does not leave the reference behind its targets' due times.
     """
 
     def __init__(self, dt, *, target_timeout=None, minimum_duration=None, limits=None):

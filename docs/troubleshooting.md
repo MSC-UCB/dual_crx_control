@@ -43,6 +43,8 @@ ros2 topic echo /crx5ia/interpolation/state
 | Keyboard exits with `No module named 'Xlib'` / `DISPLAY is not set` | `sudo apt install python3-xlib`; run it in a terminal on the X11 desktop, not over SSH |
 | Stream ended with `MOTN-606` | Override was changed on the pendant during streaming. Restart the launch |
 | `FAULT`, launch shut down | Arm lagged far behind the command (tracking monitor). Check for collision, payload, or too aggressive motion |
+| Interpolator log: `every q+v+a target for … s was joined late` | The command is off the targets' trajectory (overshoot or lag; the motion gate stays `ACTIVE`). The targets need more than the jerk or acceleration limit, or the stream lost targets while using most of the jerk limit ([#10](https://github.com/MSC-UCB/dual_crx_control/issues/10)). Lower the targets' jerk (amplitude × (2π/period)³ for a sine), or check the target stream for gaps |
+| Interpolator log: `Output tick … ms after the previous one` | The interpolation node (a normal-priority Python process) stalled for more than 20 ms; the command lags its targets by that much until they are joined again. Check CPU load |
 
 ## Missing force data
 
