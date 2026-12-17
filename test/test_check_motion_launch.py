@@ -16,6 +16,8 @@ import time
 
 import pytest
 
+from dual_crx_control.analysis import motion_check as mc
+
 pytestmark = pytest.mark.skipif(os.environ.get('CHECK_MOTION_LAUNCH_TEST') != '1',
                                 reason='set CHECK_MOTION_LAUNCH_TEST=1 for the mock launch run')
 DOMAIN = 187
@@ -73,7 +75,8 @@ def test_check_motion_on_mock(tmp_path):
     with mock_stack(tmp_path):
         dry = check_motion(tmp_path, '--dry-run', '--tier', 'standard', timeout=60)
         assert dry.returncode == 0, dry.stdout + dry.stderr
-        assert '268 case(s) to run' in dry.stdout and 'table clearance' in dry.stdout
+        # 268 cases; the 4 J6 5 deg steps are excluded (issue #15).
+        assert '264 case(s) to run, 4 skipped' in dry.stdout and 'table clearance' in dry.stdout
         assert not (tmp_path / 'runs').exists()
 
         # Left J1 and right J1 alone, then both, at the L pose: moves there and back.
@@ -95,7 +98,12 @@ def test_check_motion_on_mock(tmp_path):
             assert codes['A2'] == codes['A3'] == 'SKIP' and codes['A1'] == codes['A4'] == 'PASS'
             if r['group'] == 'single':
                 assert codes['A10'] == 'PASS'
-        assert any(c['code'] == 'R8' for c in data['results'][-1]['checks'])
+        dual = data['results'][-1]['checks']
+        assert any(c['code'] == 'R8' for c in dual)
+        # Per-arm checks name their arm; checks of the whole case have none.
+        assert {c['arm'] for c in dual if c['code'] == 'A8'} == {'left', 'right'}
+        assert all(c['arm'] is None for c in dual if c['code'] in ('A1', 'A4'))
+        assert mc.overview(data['results'])['l_shape']['arms'] == {'left': {1: 'PASS'}, 'right': {1: 'PASS'}}
         html = (folder / 'report.html').read_text()
         assert '/*__DATA__*/null' not in html and 'l_shape/left/J1/sine_1deg_4s' in html
         assert 'Result: PASS' in done.stdout
