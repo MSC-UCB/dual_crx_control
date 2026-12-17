@@ -28,7 +28,7 @@ def parse_parameters(kind, argv=None):
         epilog='Match --rate to launch input_rate_hz. Output: timestamped joints.csv, '
                'six-joint plots and additional TCP CSV/plot/JSON. Ctrl+C saves recorded data.')
     defaults = dict(DualCartesianController.DEFAULTS,
-                    move_to_initial=True, save_plot=True, output_dir='motion_recordings', robot_description='',
+                    move_to_initial=True, save_plot=True, output_dir='', robot_description='',
                     **{f'{side}_initial_deg': angles for side, angles in INITIAL_JOINTS_DEG.items()})
     if kind != 'cartesian_sine':
         defaults.update(DualCircleController.CIRCLE_DEFAULTS)
@@ -37,7 +37,7 @@ def parse_parameters(kind, argv=None):
              'cycles': 'Number of cycles; 0 repeats until Ctrl+C',
              'amplitude': 'Translation amplitude [m]', 'radius': 'Circle radius [m]',
              'tcp_gap': 'Facing TCP gap [m]', 'center_midpoint': 'World center midpoint X Y Z [m]',
-             'output_dir': 'Parent directory for timestamped recordings',
+             'output_dir': 'Parent directory for the run folder (default: runs/ in the package)',
              'save_plot': 'Enable joint CSV/plots and additional TCP analysis',
              'move_to_initial': 'Approach configured initial joints before Cartesian motion'}
     choices = {'axis': ('x', 'y', 'z'), 'plane': ('xy', 'xz', 'yz'), 'direction': ('cw', 'ccw')}

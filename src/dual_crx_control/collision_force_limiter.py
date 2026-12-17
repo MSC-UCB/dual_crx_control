@@ -1,7 +1,14 @@
 """Latched dual-arm force stop using the existing controller-manager services.
 
 This is a software interlock, not a hard real-time or hardware emergency stop.
-The force threshold and active arms are configurable; timing constants stay internal.
+The force threshold, an optional low-pass cutoff and the active arms are configurable;
+timing constants stay internal.
+
+collision_force_lowpass_hz filters each force axis with a first-order low-pass (using
+the sample times) before the threshold check. The default 100 Hz (time constant
+1.6 ms, far below the 8 ms update period of the controller's force estimate) is
+practically unfiltered; 0 disables the filter. Lower cutoffs (e.g. 4-8 Hz) ignore the
+~10-14 Hz arm vibration after sudden moves but delay the trip on a real contact.
 """
 from functools import partial
 import math
@@ -28,16 +35,44 @@ SERVICE_TIMEOUT_SEC = 3.0
 STOP_TIMEOUT_SEC = 8.0
 READINESS_POLL_SEC = 0.5
 READINESS_MAX_AGE_SEC = 1.5
+DEFAULT_LOWPASS_HZ = 100.0
+
+
+class LowPass:
+    """First-order low-pass per arm on (fx, fy, fz); cutoff 0 passes samples through.
+
+    A gap longer than WRENCH_TIMEOUT_SEC restarts the filter at the new sample.
+    """
+
+    def __init__(self, cutoff_hz):
+        if not math.isfinite(cutoff_hz) or cutoff_hz < 0:
+            raise ValueError('collision_force_lowpass_hz must be finite and >= 0')
+        self.cutoff = cutoff_hz
+        self.state = {}
+
+    def __call__(self, side, force, now):
+        if self.cutoff == 0 or not all(math.isfinite(v) for v in force):
+            return tuple(force)
+        previous = self.state.get(side)
+        if previous is None or not 0 < now - previous[1] <= WRENCH_TIMEOUT_SEC:
+            value = tuple(force)
+        else:
+            alpha = 1. - math.exp(-2. * math.pi * self.cutoff * (now - previous[1]))
+            value = tuple(p + alpha * (f - p) for p, f in zip(previous[0], force))
+        self.state[side] = (value, now)
+        return value
 
 
 class ForceMonitor:
     """Clock-driven policy independent of ROS transport, with no automatic reset."""
 
-    def __init__(self, threshold, now, active_arms=SIDES):
+    def __init__(self, threshold, now, active_arms=SIDES, lowpass_hz=0.):
         self.active_arms = validate_active_arms(active_arms)
         if not math.isfinite(threshold) or threshold <= 0:
             raise ValueError('collision_force_threshold_n must be finite and positive')
         self.threshold = threshold
+        self.lowpass = LowPass(lowpass_hz)
+        self.raw = {}
         self.created_at = now
         self.state = 'WAITING'
         self.samples = {}
@@ -49,7 +84,8 @@ class ForceMonitor:
             self.state, self.reason = 'TRIPPED', reason
 
     def receive(self, side, force, now):
-        self.samples[side] = (tuple(force), now)
+        self.raw[side] = tuple(force)
+        self.samples[side] = (self.lowpass(side, force, now), now)
         if self.state in ('ARMED', 'DEGRADED'):
             self._check(side)
 
@@ -57,9 +93,11 @@ class ForceMonitor:
         force, _ = self.samples[side]
         if not all(math.isfinite(v) for v in force):
             return
-        for axis, value in zip('xyz', force):
+        for i, (axis, value) in enumerate(zip('xyz', force)):
             if abs(value) > self.threshold:
-                self.trip(f'{side}: F{axis}={value:.6g} N exceeds '
+                raw = (f' (raw {self.raw[side][i]:.6g} N, low-pass {self.lowpass.cutoff:g} Hz)'
+                       if self.lowpass.cutoff and side in self.raw else '')
+                self.trip(f'{side}: F{axis}={value:.6g} N{raw} exceeds '
                           f'|F{axis}| > {self.threshold:.6g} N')
                 return
 
@@ -149,8 +187,12 @@ class CollisionForceLimiter(Node):
         threshold = self.declare_parameter(
             'collision_force_threshold_n', 20.0,
             ParameterDescriptor(read_only=True)).value
+        lowpass_hz = float(self.declare_parameter(
+            'collision_force_lowpass_hz', DEFAULT_LOWPASS_HZ,
+            ParameterDescriptor(read_only=True,
+                                description='First-order low-pass cutoff on the checked force [Hz]; 0 = off')).value)
         now = time.monotonic()
-        self.monitor = ForceMonitor(threshold, now, self.active_arms)
+        self.monitor = ForceMonitor(threshold, now, self.active_arms, lowpass_hz)
         self.stops = None
         self.stop_started = None
         self.stop_finished = False
@@ -178,7 +220,8 @@ class CollisionForceLimiter(Node):
         self.timer = self.create_timer(
             0.02, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info(
-            f'Collision force limit: |Fx/Fy/Fz| > {threshold:g} N stops {self.active_arms}; '
+            f'Collision force limit: |Fx/Fy/Fz| > {threshold:g} N stops {self.active_arms} '
+            f'(low-pass {"off" if lowpass_hz == 0 else f"{lowpass_hz:g} Hz"}); '
             f'{STARTUP_GRACE_SEC:g}s warmup after readiness. Wait for ARMED before motion.')
         self.publish_state()
 

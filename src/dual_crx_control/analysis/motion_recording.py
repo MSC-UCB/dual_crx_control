@@ -9,18 +9,20 @@ import time
 
 import numpy as np
 
+from dual_crx_control.runs import new_run_dir
+
 
 class JointRecording:
     """Stream joint samples to CSV and draw one six-joint figure per arm."""
 
-    def __init__(self, output_dir, target_source='telebridge', arms=('left', 'right')):
+    def __init__(self, output_dir=None, target_source='telebridge', arms=('left', 'right'), label='recording'):
+        """Write to <output_dir or runs/>/<YYYYmmdd_HHMMSS>_<label>/ (see dual_crx_control.runs)."""
         self.target_source = target_source
         self.arms = tuple(arms)
         self.counts = Counter()
         self.saved_paths = None
         self.started_at = time.monotonic()
-        self.output = Path(output_dir).expanduser().resolve() / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-        self.output.mkdir(parents=True)
+        self.output = new_run_dir(label, output_dir)
         self.csv_path = self.output / 'joints.csv'
         self.stream = self.csv_path.open('w', newline='')
         self.writer = csv.writer(self.stream)

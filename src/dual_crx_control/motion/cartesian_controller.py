@@ -22,6 +22,7 @@ from dual_crx_control.interpolation.client import JointTargetClient
 from dual_crx_control.analysis.motion_recording import JointRecording, MotionRecording
 from dual_crx_control.robot.joint_config import (
     INTERPOLATED_COMMANDS_TOPIC, ROBOT_DESCRIPTION_TOPIC, arm_topic, declare_active_arms)
+from dual_crx_control.motion.profiles import sine_offset
 
 
 class DualCartesianController(Node):
@@ -68,7 +69,7 @@ class DualCartesianController(Node):
         self.initial_settled_since = None
         self.axis = ('x', 'y', 'z').index(p['axis'])
         self.save_plot = self.declare_parameter('save_plot', True).value
-        self.output_dir = self.declare_parameter('output_dir', 'motion_recordings').value
+        self.output_dir = self.declare_parameter('output_dir', '').value  # '' = runs/ in the package
         self.recording = MotionRecording(self.axis, arms=self.active_arms)
         description = self.declare_parameter('robot_description', '').value
         self.models = {}
@@ -103,7 +104,8 @@ class DualCartesianController(Node):
         self.get_logger().info('Waiting for robot description, selected joint states, and command subscribers...')
         self.get_logger().info(f"Joint target rate: {p['rate']} Hz; output owned by interpolation node")
         self.create_subscription(JointState, INTERPOLATED_COMMANDS_TOPIC, self.record_command, 10)
-        self.joint_recording = JointRecording(self.output_dir, target_source='target', arms=self.active_arms) if self.save_plot else None
+        self.joint_recording = JointRecording(self.output_dir, target_source='target', arms=self.active_arms,
+                                              label=self.get_name()) if self.save_plot else None
         if self.joint_recording is not None:
             self.create_timer(1., self.joint_recording.flush, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
@@ -174,7 +176,7 @@ class DualCartesianController(Node):
             if side not in self.received or now - self.received[side] > self.settings['state_timeout']:
                 return f'{side}: stale or missing feedback'
             if self.arm_publishers[side].get_subscription_count() == 0:
-                return f'{side}: missing command subscriber'
+                return f'{side}: interpolator missing or not ACTIVE'
         return None
 
     def cycle(self):
@@ -332,13 +334,8 @@ class DualCartesianController(Node):
     def trajectory_offset(self, elapsed):
         p = self.settings
         duration = p['cycles'] * p['period'] if p['cycles'] else math.inf
-        blend = min(elapsed / p['ramp_time'], 1.) if p['ramp_time'] else 1.
-        blend = blend**3 * (10. + blend * (-15. + 6. * blend))
-        if p['cycles']:
-            remaining = min(max((duration - elapsed) / p['ramp_time'], 0.), 1.)
-            blend *= remaining**3 * (10. + remaining * (-15. + 6. * remaining))
         offset = np.zeros(3)
-        offset[self.axis] = p['amplitude'] * blend * math.sin(2. * math.pi * elapsed / p['period'])
+        offset[self.axis] = sine_offset(elapsed, p['amplitude'], p['period'], duration, p['ramp_time'])
         return offset
 
     def publish_pair(self, commands):

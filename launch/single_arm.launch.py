@@ -17,6 +17,8 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 from dual_crx_control.robot.description import arm_description
+from dual_crx_control.robot.payload import launch_payload
+from dual_crx_control.robot.stack_check import refuse_running_stack
 
 
 def launch_setup(context):
@@ -29,6 +31,14 @@ def launch_setup(context):
     prefix = f"/{namespace}"
     mock = LaunchConfiguration("mock").perform(context) == "true"
     read_only = LaunchConfiguration("read_only").perform(context) == "true"
+    buff_target = int(LaunchConfiguration("out_cmd_interp_buff_target").perform(context))
+    # Refuse a second stack on this domain (mock or physical) before touching any controller.
+    refuse_running_stack((side,), interpolation=not read_only)
+    # Verify the controller's payload schedule over RMI before any driver process starts.
+    payload_schedules, payload_message = launch_payload(
+        [(side, LaunchConfiguration(f"{side}_robot_ip").perform(context))],
+        mock, LaunchConfiguration("payload_check").perform(context) == "true",
+        LaunchConfiguration("payload_schedule").perform(context))
     collision_force_limit = LaunchConfiguration("collision_force_limit").perform(context) == "true"
     if read_only and control != "none":
         raise ValueError("read_only requires control:=none")
@@ -49,7 +59,8 @@ def launch_setup(context):
         FindPackageShare("dual_crx_control"), "config", "dual_arm_controllers.yaml",
     ])
     description = arm_description(
-        driver_xacro, side, LaunchConfiguration(f"{side}_robot_ip").perform(context), mock, read_only)
+        driver_xacro, side, LaunchConfiguration(f"{side}_robot_ip").perform(context), mock, read_only,
+        buff_target, payload_schedules[side])
     if mock:
         # GenericSystem otherwise exposes NaN sensor states. A stationary mock
         # starts with zero wrench; physical sensor values are never overridden.
@@ -72,6 +83,10 @@ def launch_setup(context):
         namespace=f"{namespace}/{side}", parameters=[controllers],
         remappings=[("robot_description", f"{prefix}/{side}/robot_description")],
         output="screen",
+        # fanuc_driver 2.5.0 replaces rclcpp's SIGINT handler without chaining it (FanucClient::
+        # signalHandler only stops streaming), so this process ignores SIGINT. Send SIGTERM after
+        # 1 s instead of the default 5 s; rclcpp then shuts down normally. Upstream: fanuc_driver#76.
+        sigterm_timeout="1",
     )
     forward_spawners = [
         Node(
@@ -84,17 +99,43 @@ def launch_setup(context):
         )
         for side in active_arms
     ]
+    # FANUC controller status (tp_enabled, in_error, e_stopped, motion_possible, ...).
+    # Physical hardware only: the mock description lacks ConnectionStatus/motion_command_type.
+    # A separate spawner keeps a status-controller failure from affecting the motion stack.
+    status_spawners = [] if mock else [
+        Node(
+            package="controller_manager", executable="spawner", namespace=f"{namespace}/{side}",
+            name="status_controller_spawner", output="screen",
+            arguments=["fanuc_gpio_controller",
+                       "--controller-manager", f"{prefix}/{side}/controller_manager",
+                       "--controller-manager-timeout", "180", "--param-file", controllers],
+        )
+        for side in active_arms
+    ]
+    # Empty: the node's default of 3 input periods.
+    timeout = LaunchConfiguration("ruckig_target_timeout").perform(context).strip()
+    target_timeout = {"ruckig_target_timeout": float(timeout)} if timeout else {}
     interpolation = Node(
         package="dual_crx_control", executable="interpolation_node",
         namespace=namespace, output="screen", parameters=[{
             "active_arms": active_arms,
             "input_rate_hz": ParameterValue(LaunchConfiguration("input_rate_hz"), value_type=float),
             "method": LaunchConfiguration("method"),
-            "ruckig_target_mode": LaunchConfiguration("ruckig_target_mode"),
-            "ruckig_target_timeout": ParameterValue(
-                LaunchConfiguration("ruckig_target_timeout"), value_type=float),
-        }],
+            "acceleration_limit_fraction": ParameterValue(
+                LaunchConfiguration("acceleration_limit_fraction"), value_type=float),
+            "jerk_limit_fraction": ParameterValue(LaunchConfiguration("jerk_limit_fraction"), value_type=float),
+            # Motion gate (interpolation/gate.py): physical arms also need FANUC robot_status.
+            "require_robot_status": not mock,
+            "require_limiter": collision_force_limit,
+        }, target_timeout],
     )
+    # A dead driver or interpolator must not leave a half-working stack: shut down everything.
+    process_watch = [
+        RegisterEventHandler(OnProcessExit(target_action=action, on_exit=[EmitEvent(event=Shutdown(
+            reason=f"{label} exited; stopping control launch"))]))
+        for action, label in ((controller_manager, f"{side} ros2_control_node"), (interpolation, "interpolation_node"))
+        if not (read_only and action is interpolation)
+    ]
     limiter_actions = []
     if collision_force_limit and not read_only:
         limiter = Node(
@@ -103,6 +144,8 @@ def launch_setup(context):
                 "active_arms": active_arms,
                 "collision_force_threshold_n": ParameterValue(
                     LaunchConfiguration("collision_force_threshold_n"), value_type=float),
+                "collision_force_lowpass_hz": ParameterValue(
+                    LaunchConfiguration("collision_force_lowpass_hz"), value_type=float),
             }], respawn=False,
         )
         limiter_actions = [
@@ -115,6 +158,15 @@ def launch_setup(context):
         limiter_actions = [LogInfo(msg=(
             "Collision force limiter disabled: read_only mode" if read_only else
             "Collision force limiter disabled: collision_force_limit=false"))]
+    recovery_actions = []
+    if LaunchConfiguration("auto_recover").perform(context) == "true":
+        if mock or read_only:
+            recovery_actions = [LogInfo(msg="auto_recover ignored: needs mock:=false and read_only:=false")]
+        else:
+            recovery_actions = [Node(
+                package="dual_crx_control", executable="stream_recovery.py",
+                namespace=namespace, output="screen", parameters=[{"active_arms": active_arms}], respawn=False,
+            )]
     joint_state_merger = Node(
         package="joint_state_publisher", executable="joint_state_publisher",
         namespace=namespace, name="single_crx_joint_state_merger", output="screen",
@@ -151,11 +203,15 @@ def launch_setup(context):
             parameters=[parameters],
         ))
     return [
+        LogInfo(msg=payload_message),
+        *process_watch,
         driver_state_publisher,
         controller_manager,
         *forward_spawners,
+        *status_spawners,
         *([] if read_only else [interpolation]),
         *limiter_actions,
+        *recovery_actions,
         joint_state_merger,
         robot_state_publisher,
         rviz,
@@ -173,21 +229,34 @@ def generate_launch_description():
         DeclareLaunchArgument("move_to_initial", default_value="false", choices=["true", "false"],
                               description="Approach initial_pose.yaml before optional Cartesian motion"),
         DeclareLaunchArgument("mock", default_value="true", choices=["true", "false"]),
+        DeclareLaunchArgument("out_cmd_interp_buff_target", default_value="8",
+                              description="FANUC driver command queue target; adds ~2 ms delay per entry"),
+        DeclareLaunchArgument("payload_schedule", default_value="",
+                              description="Override the payload schedule from config/payload.yaml (1-10)"),
+        DeclareLaunchArgument("payload_check", default_value="true", choices=["true", "false"],
+                              description="Before connecting, verify the schedule's mass/CG over RMI"),
         DeclareLaunchArgument("read_only", default_value="false", choices=["true", "false"],
                               description="Disable motion control, command controller and interpolation"),
         DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
+        DeclareLaunchArgument("auto_recover", default_value="false", choices=["true", "false"],
+                              description="Restart Stream Motion automatically after the pendant is disabled "
+                                          "and the controller reset (physical arms only; see docs/safety/safety_overview.md)"),
         DeclareLaunchArgument("collision_force_limit", default_value="true", choices=["true", "false"],
                               description="Latch a selected-arm stop on excessive force; disabled in read-only mode"),
         DeclareLaunchArgument("collision_force_threshold_n", default_value="20.0",
                               description="Stop the selected arm when any absolute force component exceeds this many N"),
+        DeclareLaunchArgument("collision_force_lowpass_hz", default_value="100.0",
+                              description="First-order low-pass cutoff on the limiter's force [Hz]; 100 is practically unfiltered, 0 = off"),
         DeclareLaunchArgument("right_robot_ip", default_value="192.168.1.100"),
         DeclareLaunchArgument("left_robot_ip", default_value="192.168.2.100"),
         DeclareLaunchArgument("input_rate_hz", default_value="100.0"),
-        DeclareLaunchArgument("method", default_value="quintic", choices=["linear", "cubic", "ruckig", "quintic"]),
-        DeclareLaunchArgument("ruckig_target_mode", default_value="stream",
-                              choices=["waypoint", "stream"],
-                              description="Ruckig target semantics"),
-        DeclareLaunchArgument("ruckig_target_timeout", default_value="0.2",
-                              description="Seconds without a stream target before hold"),
+        DeclareLaunchArgument("method", default_value="ruckig", choices=["linear", "cubic", "ruckig", "quintic"]),
+        DeclareLaunchArgument("acceleration_limit_fraction", default_value="1.0",
+                              description="Acceleration limit as a fraction of the controller J519 acceleration table (0 < f <= 1)"),
+        DeclareLaunchArgument("jerk_limit_fraction", default_value="0.333",
+                              description="Jerk limit as a fraction of the controller J519 jerk table (0 < f <= 1)"),
+        DeclareLaunchArgument("ruckig_target_timeout", default_value="",
+                              description="Seconds without a new target before a target in motion "
+                                          "(velocity/acceleration given) brakes to rest; empty: 3 / input_rate_hz"),
         OpaqueFunction(function=launch_setup),
     ])

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from dual_crx_control.analysis.latency_analysis import estimate_delay, statistics
+from dual_crx_control.runs import new_run_dir
 
 
 def analyze(path, args):
@@ -51,15 +52,19 @@ def analyze(path, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('csv', nargs='+', type=Path)
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--output', type=Path, default=None,
+                        help='Report JSON (default: runs/<time>_analyze_latency/latency.json)')
     parser.add_argument('--max-lag', type=float, default=.5)
     parser.add_argument('--step', type=float, default=.001)
     parser.add_argument('--trim-start', type=float, default=1.5)
     parser.add_argument('--trim-end', type=float, default=1.)
     args = parser.parse_args()
     reports = [analyze(path, args) for path in args.csv]
+    if args.output is None:
+        args.output = new_run_dir('analyze_latency') / 'latency.json'
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(reports, indent=2) + '\n')
+    print(f'Saved {args.output}')
     for report in reports:
         print(Path(report['file']).name)
         for joint, result in report['joints'].items():

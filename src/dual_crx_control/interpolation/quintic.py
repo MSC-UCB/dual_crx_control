@@ -83,7 +83,8 @@ class QuinticInterpolation:
             raise ValueError('Quintic states must be finite six-joint vectors')
         return value.copy()
 
-    def target(self, commands, positions, velocities, timestamp=None):
+    def target(self, commands, positions, velocities, timestamp=None, target_velocities=None):
+        # target_velocities (upstream velocities) are not used by the quintic planner.
         if timestamp is not None and not np.isfinite(timestamp):
             raise ValueError('Quintic target timestamp must be finite')
         if not commands or any(s not in ('left', 'right') for s in commands):
@@ -121,6 +122,20 @@ class QuinticInterpolation:
         for i, side in enumerate(sides):
             sl = slice(6*i, 6*i+6)
             self.positions[side], self.velocity[side], self.acceleration[side] = q[sl].copy(), v[sl].copy(), a[sl].copy()
+
+    def stop(self):
+        """Replan from the current reference state to rest at the current reference position."""
+        if self.segment is not None and not self.finished():
+            self.target({s: self.positions[s] for s in self.sides}, {}, {})
+
+    def hold_at(self, positions):
+        """Replan from the current reference state to rest at `positions` (others: current reference)."""
+        if not self.positions:
+            return
+        self.target({s: positions.get(s, self.positions[s]) for s in self.sides if s in self.positions}, {}, {})
+
+    def finished(self):
+        return self.segment is None or self.elapsed >= self.duration
 
     def step(self, timestamp=None):
         if timestamp is not None and not np.isfinite(timestamp):

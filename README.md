@@ -1,660 +1,203 @@
 # Dual CRX Control
 
-ROS 2 tools for controlling two FANUC CRX-5iA arms: joint and Cartesian trajectories, keyboard control, external teleoperation, and motion recording. Start with mock hardware and RViz before configuring a connection to physical robots.
+ROS 2 Jazzy control for two FANUC CRX-5iA arms: a 500 Hz joint interpolator and the
+protection around it (motion gate, collision force limiter, joint and derivative
+limits). Its only motion input is `/crx5ia/joint_targets`.
 
-For a first run, follow **Setup and build** and **Quick start** below. All commands use a **Linux or WSL Bash terminal**, not Windows Command Prompt or PowerShell.
+**This is the lowest layer: control and safety only.** Application-level control
+(admittance, teleoperation retargeting, task logic, learning) belongs in separate
+packages that send targets here; do not add it to this one
+([scope](docs/reference/code_layout_and_tests.md#scope)). Test trajectories,
+keyboard jogging and recordings with HTML reports are included for bring-up.
 
-## Setup and build
-
-The project targets ROS 2 Jazzy. Install ROS 2, `colcon`, `rosdep`, and Git LFS first.
-
-Download the official [FANUC ROS 2 driver](https://github.com/FANUC-CORPORATION/fanuc_driver) and robot descriptions into the same workspace:
-
-```bash
-sudo apt install git-lfs
-git lfs install
-cd <workspace>/src
-git clone https://github.com/FANUC-CORPORATION/fanuc_description.git
-git clone --recurse-submodules https://github.com/FANUC-CORPORATION/fanuc_driver.git
-```
-
-The official driver's `main` branch targets ROS 2 Jazzy. See [package.xml](package.xml) for the remaining dependencies.
-
-Place this package in the `src` directory of a ROS workspace, for example:
-
-```text
-~/ros2_ws/
-└── src/
-    ├── dual_crx_control/
-    └── ... FANUC driver and description packages, unless already installed
-```
-
-The commands below assume that the package is located at `<workspace>/src/dual_crx_control`. Replace `<workspace>` with the root directory of your ROS workspace.
-
-Run these commands from the workspace root:
-
-```bash
-cd <workspace>
-source /opt/ros/jazzy/setup.bash
-# If FANUC packages are built in another workspace, source its install/setup.bash here.
-rosdep install --from-paths src --ignore-src -r -y
-colcon build --symlink-install --packages-up-to dual_crx_control
-source install/setup.bash
-ros2 pkg executables dual_crx_control
-```
-
-The last command should list executables such as `joint_sine.py`, `keyboard_control.py`, and `interpolation_node`. If the FANUC dependencies cannot be resolved, obtain and build the corresponding driver and description packages first; they are not included in this repository.
-
-**In every new terminal, prepare the environment before running commands:**
-
-```bash
-cd <workspace>
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
-```
-
-## Dual-arm bringup
-
-[`dual_arm.launch.py`](launch/dual_arm.launch.py) is the main entry point for controlling both CRX arms. It starts both robot drivers, joint-state and force/torque broadcasters, position controllers, the shared 500 Hz joint interpolator, the collision force limiter, and RViz. By default, it uses **mock hardware** and **quintic interpolation**. Starting this launch does not send motion targets; run a motion program separately to publish targets to `/crx5ia/joint_targets`. For physical robots, set `mock:=false` and configure `left_robot_ip` and `right_robot_ip`.
-
-```bash
-ros2 launch dual_crx_control dual_arm.launch.py mock:=true rviz:=true
-```
-
-List all available options:
-
-```bash
-ros2 launch dual_crx_control dual_arm.launch.py --show-args
-```
-
-## Single-arm bringup
-
-Select the only active arm with `prefix:=left_` or `prefix:=right_`:
-
-```bash
-# Left arm only
-ros2 launch dual_crx_control single_arm.launch.py prefix:=left_ mock:=true rviz:=false
-
-# Right arm only
-ros2 launch dual_crx_control single_arm.launch.py prefix:=right_ mock:=true rviz:=false
-```
-
-The default `control:=none` starts the control stack without sending motion targets.
-Only the selected arm's driver, controllers, feedback subscriptions and command
-publishers are created. The shared `/crx5ia/joint_targets` interface accepts that
-arm's six joints; targets containing the inactive arm are rejected as a whole.
-All four interpolation methods (`linear`, `cubic`, `ruckig`, `quintic`) support this
-mode. Public joint feedback contains only the selected six joints.
-
-The world URDF and TF contain only the selected arm, with its original base
-calibration and TCP offset. RViz shows that arm and the table; use `rviz:=true`
-to open it. No model or feedback is fabricated for the inactive arm. The default
-dual-arm launch still includes both arms. Global ROS topics such as `/tf`,
-`/rosout`, and `/parameter_events` are expected.
-
-Choose one optional control program when starting the launch:
-
-```bash
-# Two-panel admittance GUI; the inactive panel is disabled. Click Enable to guide.
-ros2 launch dual_crx_control single_arm.launch.py prefix:=right_ mock:=true rviz:=false control:=admittance
-
-# Automatically start a Cartesian sine motion from the measured pose.
-ros2 launch dual_crx_control single_arm.launch.py prefix:=left_ mock:=true rviz:=false control:=cartesian
-```
-
-The launch passes `active_arms` to every selected control node. Cartesian input
-rate follows `input_rate_hz`; admittance runs at 100 Hz, so use `input_rate_hz:=100.0`
-(the default) with admittance. `move_to_initial:=true` enables an initial approach
-to `config/initial_pose.yaml` before the launch's Cartesian sine motion; its default
-is `false`. Admittance retains the force limiter and waits for `ARMED`.
-The single-arm software mock initializes its wrench sensor to zero; physical
-sensor readings are never overridden.
-
-For custom trajectories, start with `control:=none`, then run **one** sender in
-another sourced terminal. Explicitly select the same arm; independently started
-nodes otherwise retain their dual-arm defaults:
-
-```bash
-ros2 run dual_crx_control cartesian_sine.py --rate 100 --no-move-to-initial --ros-args -p 'active_arms:=[left]'
-ros2 run dual_crx_control cartesian_circle.py --rate 100 --no-move-to-initial --ros-args -p 'active_arms:=[left]'
-ros2 run dual_crx_control admittance_hand_guiding.py --ros-args -p 'active_arms:=[left]'
-```
-
-`facing_circle` / `face_each_other` requires both arms and rejects single-arm
-configuration. Other motion entry points retain their existing selection behavior;
-this launch's `active_arms` support applies to the Cartesian sine/circle and
-admittance programs above.
-
-### Keyboard jogging with a single arm
-
-Start the single-arm stack with `method:=quintic` and `control:=none`, then run the
-keyboard program separately in an interactive terminal. Source the workspace in
-both terminals. The keyboard program uses the same quintic method as the launch
-default.
-
-```bash
-# Terminal 1: right-arm software mock, without an automatic motion sender
-ros2 launch dual_crx_control single_arm.launch.py \
-  prefix:=right_ mock:=true rviz:=false \
-  method:=quintic input_rate_hz:=100.0 control:=none
-
-# Terminal 2: keep this terminal focused for keyboard input
-ros2 run dual_crx_control keyboard_control.py
-```
-
-Press `2`, then `e`, then `w` separately to select the right arm, enable jogging
-at its measured pose, and request one positive world-X step. For the left arm,
-use `prefix:=left_` and press `1` before `e`. Keys `w/s`, `a/d`, and `r/f` jog
-world X, Y, and Z; Space disarms and `q` exits. Disarming does not cancel a target
-already accepted by the interpolator. Run only one motion sender at a time.
-
-The keyboard program defaults to the left arm and does not use `active_arms`.
-It loads the arms present in the URDF and checks feedback only for the selected
-arm, so the other arm being offline
-does not prevent jogging. Selecting the inactive arm and pressing `e` reports
-`stale/missing feedback` and leaves control disarmed. It still subscribes to both
-arms' `joint_states`, so the inactive arm's topic can appear with a subscriber
-and no publisher; this does not start that arm's driver or generate feedback.
-
-
-## Dual Arm Quick start: a small joint motion in mock mode
-
-Mock startup uses [config/initial_pose.yaml](config/initial_pose.yaml):
-
-| Arm | J1–J6, ROS / URDF degrees |
-| --- | --- |
-| Left | `0, 30, -30, 0, 60, 0` |
-| Right | `-90, -30, 210, 0, -60, 0` |
-
-`mock:=false` uses measured hardware state and does not apply this initial pose.
-Starting a motion script separately can command an initial approach.
+Order: [one-time PC setup](#one-time-pc-setup) → [install](#install-and-build) →
+[mock](#quick-start-mock-no-robot) → [real robots](#real-robots). All commands are
+for a Linux or WSL Bash terminal.
 
 ![Dual CRX control system overview](docs/images/robot_overview.png)
 
-### Terminal 1: start the control system
+## Safety
+
+Read this before moving a real robot.
+
+- **`Ctrl+C` is not an emergency stop.** It only stops sending new targets.
+  Whenever the robot may move, someone must stand at the hardware E-stop and the
+  workspace must be clear.
+- **There is no collision checking.** A clean mock run or IK check does not mean
+  the real path is free (other arm, table, hand). Check the path yourself and start
+  small (1° joint amplitude, 1–2 cm Cartesian).
+- **One control launch and one motion sender at a time.** Stop teleoperation and
+  other scripts before starting another.
+- **Wait for `ACTIVE` before sending motion:**
+  `ros2 topic echo /crx5ia/interpolation/state` shows `ACTIVE`, or `WAIT: <reason>`.
+- **After an E-stop, alarm or pendant use**, stop every motion sender, then restart
+  the launch ([details](docs/safety/safety_overview.md#after-a-stop)). A sender
+  still publishing moves the arm again as soon as the stream is back.
+- **Do not change the general override** on the pendant while ROS controls the arm
+  (MOTN-606 ends the stream).
+
+Protection layers: hardware E-stop, FANUC DCS contact stop, ROS collision limiter
+(20 N), motion gate ([how they work together](docs/safety/safety_overview.md)).
+
+## One-time PC setup
+
+Do these once per PC, before installing. What each does, checks and undo:
+[docs/setup/pc_setup.md](docs/setup/pc_setup.md).
+
+Already done (add a row when you set up another PC):
+
+| PC (`hostname`) | 1. Realtime | 2. UDP buffer | 3. Fast DDS fix | Still needed per user |
+| --- | --- | --- | --- | --- |
+| `msc-crx-MS-7E56` | Mingrui Yu, 2026-12-15 | Mingrui Yu, 2026-12-15 | Mingrui Yu, 2026-12-15 | `sudo usermod -aG realtime $USER`, log out and back in; `ros2 daemon stop` once |
+
+On a PC listed here, run only the last column, then go to [install](#install-and-build).
+
+**1. Realtime scheduling** for the 500 Hz loop. Then **log out and back in**
+(`ulimit -r` prints `99`).
 
 ```bash
-ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=true method:=quintic input_rate_hz:=50.0 collision_force_limit:=false
+sudo groupadd realtime
+sudo usermod -aG realtime $USER
+printf '%s\n' \
+  '@realtime soft rtprio 99' '@realtime soft priority 99' '@realtime soft memlock unlimited' \
+  '@realtime hard rtprio 99' '@realtime hard priority 99' '@realtime hard memlock unlimited' \
+  | sudo tee /etc/security/limits.d/99-realtime.conf
 ```
 
-This starts both simulated arms, their controllers, the interpolation node, and RViz. Wait for the controllers to finish starting before sending motion commands. Use `rviz:=false` if a graphical display is unavailable.
-
-![Dual CRX rviz overview](docs/images/robot_in_riviz.png)
-
-### Terminal 2: send a trajectory
-
-After sourcing the environment as shown above, run:
+**2. UDP receive buffer**, so newly started nodes get data at once.
 
 ```bash
-ros2 run dual_crx_control joint_sine.py \
-  --arms left right --joint 1 --amplitude-deg 1 \
-  --period 4 --duration 10 --rate 50
+echo 'net.core.rmem_default=4194304' | sudo tee /etc/sysctl.d/60-ros2-udp-receive-buffer.conf
+sudo sysctl --system
 ```
 
-Press **Enter** when prompted. Both arms move J1 around their current measured positions with a 1-degree sine amplitude and a 4-second period. `--duration 10` specifies the sine-motion duration; initial hold, return, and final hold add to the total runtime.
-
-When the motion finishes, the script saves joint CSV data and plots. The control system in terminal 1 stays running.
-
-To interrupt the motion, press `Ctrl+C` in terminal 2. The script stops sending targets and saves its recordings; the interpolator may finish the last accepted target before holding position. To end the mock session, then press `Ctrl+C` in terminal 1.
-
-Run only one control launch and one motion-command source for the same pair of arms. Stop the current command source before trying another mode below. If changing launch files or launch settings, stop the previous launch first.
-
-## Collision force stop
-
-`dual_arm.launch.py` enables `collision_force_limiter` by default. If either arm's
-`|Fx|`, `|Fy|`, or `|Fz|` exceeds **20 N**, it requests a stop of **both CRX arms**,
-deactivates their hardware to close Stream Motion, and stays latched until launch
-is restarted. It does not stop Sharpa finger motion. Only two options are exposed:
+**3. Fast DDS shared-memory fix**, against 0.33 s feedback stalls of both arms.
+Affects all users of the PC: stop every ROS process first (ask other users).
 
 ```bash
-ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false \
-  collision_force_limit:=true collision_force_threshold_n:=20.0
+wget https://github.com/MSC-UCB/dual_crx_control/releases/download/fastdds-2.14.7-shmfix1/ros-jazzy-fastrtps_2.14.7-1noble.20260911.035053+shmfix1_amd64.deb
+sha256sum ros-jazzy-fastrtps_*shmfix1_amd64.deb   # must print 0f741511378ab70360bb2019d7707f1f342e79f8f76e6d06b5fccbc90cf65757
+sudo dpkg -i ros-jazzy-fastrtps_*shmfix1_amd64.deb
+sudo apt-mark hold ros-jazzy-fastrtps
+ros2 daemon stop   # every user who has used ROS on this PC runs this once
 ```
 
-Both feedback streams, controllers, hardware and stop services must be ready,
-followed by a 3-second warmup. **Wait for `ARMED` before starting motion.** This
-warmup ignores force thresholds, not an entire scripted move to an initial pose;
-there is no command gate during startup. Missing/invalid force data or a
-0.2-second feedback dropout only emits a warning; it does not stop either arm.
-After arming, this sets `DEGRADED`: valid incoming samples still trigger the force
-threshold stop, and fresh valid data on both sides restores `ARMED` without warmup.
-Unavailable samples cannot be checked for force overload. Startup waits without
-a shutdown deadline. Read-only mode does not start the limiter. Timing values are internal constants.
+Check: every launch logs `Successful set up FIFO RT scheduling policy` once per arm,
+and `check_hardware.py` reports `first_message` and `fastdds_shm_fix` as OK.
 
-Inspect `/crx5ia/collision_force_limiter/state` (`std_msgs/msg/String`): `WAITING`,
-`WARMUP`, `ARMED`, `DEGRADED`, `TRIPPED`, or `STOP_FAILED`. Stop failures or unexpected limiter
-exit shut down the enclosing launch. Normal successful trips leave it running;
-clear the contact and stop external command publishers before restarting.
+## Install and build
 
-For ordinary mock demonstrations without synthetic force feedback, use
-`collision_force_limit:=false`: mock wrench may be NaN and cannot arm the limiter.
-Do not infer sensor validity from an all-zero real-hardware wrench either; verify
-the FANUC force sensor/protocol and payload configuration. This software stop is
-not a hardware emergency stop, and real stopping latency has not been measured.
-See [design and validation](docs/collision_force_limiter.md).
-
-## Admittance hand guiding GUI
-
-Start your existing `dual_arm.launch.py` or `bimanual_system.launch.py` with motion
-control enabled (`read_only:=false`) and the collision limiter enabled. Then,
-after sourcing ROS and this workspace in another terminal:
+Install ROS 2 Jazzy, `colcon`, `rosdep` and Git LFS. Put this package and the
+official FANUC packages in the same workspace:
 
 ```bash
-ros2 run dual_crx_control admittance_hand_guiding.py
+sudo apt install git-lfs && git lfs install
+cd <workspace>/src
+# this package: <workspace>/src/dual_crx_control
+git clone https://github.com/FANUC-CORPORATION/fanuc_description.git
+git clone --recurse-submodules https://github.com/FANUC-CORPORATION/fanuc_driver.git
+
+cd <workspace>
+source /opt/ros/jazzy/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --symlink-install --packages-up-to dual_crx_control
 ```
 
-The single script opens independent left/right panels. Both start **Disabled**.
-Stop other arm command scripts, wait for fresh feedback and collision limiter
-`ARMED`, then Enable either arm. Use **Apply M / D** to update that arm's six gains;
-values must be finite and positive and pass the integration stability check.
-Gain changes are smoothed. Disable clears virtual velocity and stops new targets;
-the underlying interpolator may finish its last accepted segment before holding.
-Re-enable initializes from the current measured pose. Closing the window disables
-both arms and shuts down only this GUI node, leaving the control launch running.
-
-Edits in the input fields are submitted only when **Apply M / D** is clicked for
-the corresponding arm. **Accepted M/D** shows the target parameters accepted by
-the controller; **In use M/D** shows the parameters currently used in calculations.
-While enabled, parameters update smoothly with a 0.3 s time constant, reaching
-about 95% of the change in 0.9 s. While disabled, applied parameters take effect
-immediately. Input errors are displayed separately, and successful applications
-also print the accepted M and D for that arm in the terminal. Parameters persist
-only for the current GUI process.
-
-The admittance model is `M * dv/dt + D * v = F_effective` (K=0). M primarily
-affects acceleration and deceleration; D primarily affects steady-state velocity
-under a constant external force, with `v = F_effective / D` when unsaturated.
-The default translational force deadband is 1.5 N, the velocity limit is 0.10 m/s,
-and the acceleration limit is 0.25 m/s². Once these limits are reached, further
-reductions in M or D may not noticeably change the response.
-M and D must both be positive, and D/M must not exceed 100 s⁻¹ on any axis.
-Changing parameters does not automatically clear a Fault or enable the arm.
-
-**Individual axis selection:** Use each axis's **Enable axis** checkbox; do not
-disable an axis by setting M or D to zero. To guide along x only, select x and
-deselect y, z, rx, ry, and rz. All input fields must still contain valid positive
-M and D values. Axis selections are submitted immediately, disabling that arm
-and clearing its virtual velocity. Wait for the robot to stop before clicking
-Enable for the arm again; the downstream interpolator may still finish targets
-it has already accepted. The other arm's selection and state are unaffected.
-The GUI displays the `Selected flange axes` actually accepted by the controller.
-Enable is unavailable when all axes are deselected.
-
-These selections refer to the flange's local Cartesian axes, not world axes or
-the J1–J6 joints. With only x selected and all three rotational axes disabled,
-the target orientation stays fixed and the end effector moves along the flange
-x direction captured when the arm was enabled. This direction may have world
-x/y/z components and typically requires multiple robot joints to move together.
-If rotational axes are also enabled, the translation directions rotate with the
-target flange orientation. Axis selection constrains the end-effector targets
-generated by admittance; actual motion remains subject to IK, interpolation,
-and robot tracking errors. Selections persist only for the current GUI process.
-
-The Fault checks for target-to-measured position errors above 2 cm and orientation
-errors above 5° have been removed. Neither translational nor rotational tracking
-errors trigger disabling anymore. The torque deadband is 0.06 N·m for each of
-the three rotational axes.
-
-The operation point is **`left_fanuc_flange` / `right_fanuc_flange`**, matching the
-current wrench labels. FK and IK use that same link; no wrench transform or tare
-is applied. Verify the actual force axes and torque origin match these labels
-before hardware use. Rotation is about the flange origin, so an offset TCP moves
-with it. This controls CRX arms only, not Sharpa fingers.
-
-The existing inputs are each arm's `force_torque_sensor_broadcaster/wrench`
-(`WrenchStamped`), `joint_states` (`JointState`), and the shared
-`/crx5ia/robot_description` (`String`). Cartesian poses stay inside the script;
-validated IK targets go to **`/crx5ia/joint_targets` (`JointState`)** and the existing
-interpolator. No Cartesian pose topics or new controller are required.
-
-All starting values are at the top of
-[admittance_hand_guiding.py](scripts/admittance_hand_guiding.py):
-
-- M = `[20,20,20,1,1,1]`, D = `[100,100,100,10,10,10]`, K = 0.
-  Axis order is x/y/z/rx/ry/rz; M uses kg and kg·m², D uses N·s/m and Nm·s/rad.
-- Per-axis 8 Hz low-pass and continuous deadband of 1.5 N / 0.06 Nm.
-- Per-axis velocity limits 0.10 m/s / 0.5 rad/s, also capped by linear/angular
-  norms; acceleration limits 0.25 m/s² / 1.0 rad/s² per axis.
-- Joint-target limits: 0.06 rad per update and 1.0 rad/s per joint,
-  with the velocity capped further by each joint's URDF limit.
-- 100 Hz control with measured dt and SE(3) integration; 20 Hz GUI; 0.5 s enable
-  ramp. Keep launch `input_rate_hz:=100.0` in sync if changing the script rate.
-- 0.10 s feedback timeouts; joint limits,
-  bounded IK, and dt guards. A local fault stops that arm's targets. The existing
-  20 N collision limiter can still stop **both** arms.
-
-The deadband makes a raw 10 N input correspond to about 0.085 m/s in the ideal
-unsaturated model. Tune limits, gains, frame names and timing in the settings
-section; no additional launch options are needed. Tkinter requires `python3-tk`
-and a working graphical display. Mock wrench may be NaN, so plain mock bringup
-cannot Enable hand guiding without a synthetic force source. The isolated mock
-test supplies one; do not publish synthetic wrench into a physical robot domain.
-
-Mock/GUI tests (no physical driver; run from this package directory):
-
-```bash
-ADMITTANCE_ROS_MOCK=1 ADMITTANCE_GUI_TEST=1 \
-  ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1 \
-  python3 -m pytest -q tools/test_admittance_hand_guiding.py
-```
-
-Omit `ADMITTANCE_GUI_TEST=1` when no display is available. See
-[implementation notes](docs/admittance_hand_guiding_plan.md) for the remaining
-physical validation limits. The GUI has not been tested with enabled hardware.
-
-## Read force/torque (wrench)
-
-With `dual_arm.launch.py mock:=false` running, source ROS and the workspace in
-another terminal. The wrench broadcasters start automatically. Run either command
-below to read an arm (Ctrl+C stops the display):
-
-```bash
-# Left arm
-ros2 topic echo /crx5ia/left/force_torque_sensor_broadcaster/wrench geometry_msgs/msg/WrenchStamped
-# Right arm
-ros2 topic echo /crx5ia/right/force_torque_sensor_broadcaster/wrench geometry_msgs/msg/WrenchStamped
-```
-
-`wrench.force` is in N; `wrench.torque` is in N·m. These commands only subscribe
-to feedback and do not send motion commands.
-
-## Choose a control mode
-
-| Task | Launch | Command source |
-| --- | --- | --- |
-| Run predefined trajectories | `dual_arm.launch.py` | One of the trajectory scripts below |
-| Move a TCP with the keyboard | `dual_arm.launch.py method:=quintic` | `keyboard_control.py` |
-| Connect an external teleoperation program | `dual_arm.launch.py` | Publish `JointState` to `/crx5ia/joint_targets` |
-
-### Return both arms to the default position
-
-The target positions come from [config/initial_pose.yaml](config/initial_pose.yaml),
-using the same left/right joint angles shown in the quick start. In terminal 1,
-start the control system with quintic interpolation and a 100 Hz input rate
-(the launch defaults):
-
-```bash
-ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=true method:=quintic input_rate_hz:=100.0
-```
-
-For physical arms, use `mock:=false` with the configured robot IP addresses.
-Stop any other motion-command source, then run this in terminal 2 after sourcing
-the workspace environment. The script is run directly from the source tree:
+**In every new terminal:**
 
 ```bash
 cd <workspace>
-# Preview the target joint angles without sending motion commands.
-python3 src/dual_crx_control/scripts/move_to_default_pose.py
-
-# Move both arms to the default position at a 100 Hz target publishing rate.
-python3 src/dual_crx_control/scripts/move_to_default_pose.py --execute --rate 100
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
 ```
 
-With `--execute`, motion starts when feedback and the interpolator are ready.
-The planned move takes at least 5 seconds, with default speed and acceleration
-limits of 10 deg/s and 20 deg/s². The script exits after both arms settle at the
-target. It uses joint interpolation without collision planning; check the path
-before execution. `Ctrl+C` stops publishing, while the downstream interpolator
-retains its last target.
+## Quick start (mock, no robot)
 
-### Predefined trajectories
-
-Use these examples with the **50 Hz** launch from the quick start. Run one at a time.
-
-```bash
-# Left-arm J1 sine motion; press Enter when prompted.
-ros2 run dual_crx_control joint_sine.py --arms left --joint 1 --amplitude-deg 1 --period 4 --duration 10 --rate 50
-
-# Both arms alternate between two joint positions, holding each for 2 seconds.
-ros2 run dual_crx_control simple_motion.py --joint 1 --range-deg 1 --hold 2 --duration 10 --rate 50
-
-# Both TCPs oscillate along world X with 0.02 m amplitude for 2 cycles.
-ros2 run dual_crx_control cartesian_sine.py --axis x --amplitude-m 0.02 --period 4 --cycles 2 --rate 50
-
-# Both TCPs trace a circle in the XY plane with a 0.02 m radius.
-ros2 run dual_crx_control cartesian_circle.py --plane xy --radius-m 0.02 --direction ccw --period 8 --cycles 1 --rate 50
-
-# Facing TCPs trace circles; inspect the pose and placement in mock mode first.
-ros2 run dual_crx_control facing_circle.py --plane xz --radius-m 0.1 --direction cw --period 3 --cycles 10 --rate 50
-```
-
-`simple_motion.py` and the Cartesian scripts **start automatically when ready**. By default, they first approach the shared [config/initial_pose.yaml](config/initial_pose.yaml) positions:
-
-| Arm | J1–J6, ROS / URDF degrees |
-| --- | --- |
-| Left | `0, 30, -30, 0, 60, 0` |
-| Right | `-90, -30, 210, 0, -60, 0` |
-
-A small trajectory amplitude therefore does not imply a small total move from the current pose. `joint_sine.py` instead uses the current measured joints as its center, without this initial-pose move. Its default amplitude is 20 degrees; explicitly set a small amplitude for initial trials, as in the examples.
-
-Use `--help` when you need the full argument list. The most common options are the motion amplitude or radius, period, duration/cycle count, selected arm, publishing rate, and output directory. Cartesian scripts also accept ROS parameters through `--ros-args -p` and parameter files. Explicit CLI options take precedence for the same parameter.
-
-```bash
-ros2 run dual_crx_control joint_sine.py --help
-ros2 run dual_crx_control cartesian_circle.py --help
-```
-
-The bundled [facing_circle_mock.yaml](config/facing_circle_mock.yaml) targets the `cartesian_circle` node. Load it with:
-
-```bash
-ros2 run dual_crx_control cartesian_circle.py --ros-args \
-  --params-file "$(ros2 pkg prefix --share dual_crx_control)/config/facing_circle_mock.yaml"
-```
-
-This configuration uses a 0.2 m TCP gap, unlike the 0.02 m default of `facing_circle.py`. For detailed motion behavior, recording formats, and migration from older executable names, see [docs/motion_scripts.md](docs/motion_scripts.md).
-
-### Keyboard TCP control
-
-In terminal 1, launch with quintic interpolation (also the launch default):
+**Terminal 1**: both simulated arms, the interpolator and RViz (`rviz:=false`
+without a display). The mock has no force data, so the limiter is turned off.
 
 ```bash
 ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=true method:=quintic input_rate_hz:=100.0
+  mock:=true rviz:=true collision_force_limit:=false input_rate_hz:=50.0
 ```
 
-Quintic interpolation uses a fifth-degree polynomial with zero terminal velocity
-and acceleration. The nominal input period is a minimum transition time; the
-planner extends it when needed to respect velocity, acceleration, and jerk
-limits. New targets preserve the current planned position, velocity, and
-acceleration. Repeated identical targets do not restart the trajectory.
-Keyboard input is checked at 50 Hz and sends a target only when a movement key is
-accepted; interpolation continues at 500 Hz and holds the final target.
-Ruckig mode/timeout arguments do not apply to quintic. See
-[quintic interpolation and evaluation](docs/quintic_interpolation.md).
+![Dual CRX in RViz](docs/images/robot_in_riviz.png)
 
-In terminal 2, start keyboard input and keep that terminal focused:
+**Terminal 2**: a 1° sine on J1 of both arms (`--rate` matches `input_rate_hz`).
+Press Enter when asked.
 
 ```bash
-ros2 run dual_crx_control keyboard_control.py
+ros2 run dual_crx_control joint_sine.py \
+  --arms left right --joint 1 --amplitude-deg 1 --period 4 --duration 10 --rate 50
 ```
 
-| Key | Action |
-| --- | --- |
-| `1` / `2` | Select the left / right arm; selection disarms control |
-| `e` | Enable control at the selected arm's current measured TCP pose |
-| `w` / `s` | World X positive / negative |
-| `a` / `d` | World Y positive / negative |
-| `r` / `f` | World Z positive / negative |
-| Space | Disarm and discard pending keyboard input |
-| `q` / `Ctrl+C` | Exit |
+Recordings and `report.html` go to `runs/<time>_joint_sine/`. `Ctrl+C` during the
+motion ramps back to the start; a second `Ctrl+C` stops sending at once
+([details](docs/usage/motion_scripts.md)).
 
-For example, press `1`, then `e`, then `w` separately to move the left TCP one step along world +X. The default step is **1 mm**. There is no automatic move to an initial pose. Targets preserve the orientation captured when enabling control; holding a direction key uses the operating system's key repeat.
+## Real robots
 
-For a 0.5 mm step:
+Follow the [real-robot checklist](docs/hardware/real_robot_checklist.md) before the first
+motion of a session. In short:
 
-```bash
-ros2 run dual_crx_control keyboard_control.py --ros-args -p step_m:=0.0005
-```
+1. Pendant on both controllers: AUTO mode, teach pendant switch OFF, alarms reset,
+   no TP program running.
+2. Read-only check (cannot move the robot):
+   ```bash
+   ros2 launch dual_crx_control dual_arm.launch.py mock:=false read_only:=true rviz:=false
+   ros2 run dual_crx_control check_hardware.py      # second terminal
+   ```
+3. Motion launch (default IPs: left `192.168.2.100`, right `192.168.1.100`). Wait for
+   limiter `ARMED` and interpolation `ACTIVE` in the log:
+   ```bash
+   ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false
+   ```
+4. With the E-stop at hand: `move_to_default_pose.py --execute --rate 100`, then
+   `check_motion.py` (quick tier, about 2.5 min; `--tier standard` after a
+   configuration change).
 
-The maximum step is 0.005 m. This mode requires `method:=quintic` and an interactive Linux/WSL terminal. Space, arm switching, and exit do not cancel the last target already accepted by the interpolator.
+The launch checks the controller's payload schedule against
+[config/payload.yaml](config/payload.yaml) and refuses to start on a mismatch
+([details](docs/hardware/fanuc_controller_status.md#payload-schedule-check)).
 
-The keyboard program does not record automatically. To record a session, run the standalone recorder shown under **Recording and analysis** in another terminal.
+## Common tasks
 
-### External teleoperation
-
-External teleoperation publishes a generic, named `sensor_msgs/msg/JointState`
-target stream. This package owns one fixed CRX5IA topic tree; use mock hardware
-for headless testing.
-
-```bash
-ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=true rviz:=false method:=quintic input_rate_hz:=100.0
-```
-
-The retargeting script connects to the same fixed `/crx5ia` topic tree:
-
-```bash
-.venv/bin/python scripts/run_crx_joint_teleop.py \
-  --command-hz 20 --publish-hz 100 \
-  --output-interpolation cubic --interpolation-horizon-ms 50
-```
-
-The target message contains `left_J1`–`left_J6` and `right_J1`–`right_J6` in
-radians. The merged measured feedback is read from `/crx5ia/joint_states`. The core
-interpolator publishes the accepted command stream at 500 Hz and holds the last
-accepted target until a fresh target arrives. The legacy
-`dual_arm_teleop.launch.py`, `teleop_bridge`, and `/teleop/*` topics
-have been removed. External publishers must use the fixed `/crx5ia` interface.
-
-| Fixed topic | Message type | Content |
+| Task | Command (after a launch is running) | Docs |
 | --- | --- | --- |
-| `/crx5ia/joint_targets` | `sensor_msgs/msg/JointState` | One complete arm or both arms, by fixed joint name |
-| `/crx5ia/joint_states` | `sensor_msgs/msg/JointState` | Merged measured feedback for both arms |
-| `/crx5ia/interpolated_joint_commands` | `sensor_msgs/msg/JointState` | Core interpolated command stream |
-| `/crx5ia/left/joint_states`, `/crx5ia/right/joint_states` | `sensor_msgs/msg/JointState` | Individual arm feedback |
+| Move both arms to the default pose | `ros2 run dual_crx_control move_to_default_pose.py --execute --rate 100` | [Motion scripts](docs/usage/motion_scripts.md) |
+| Check all joints of both arms (judged, pass/fail) | `ros2 run dual_crx_control check_motion.py` | [Checklist step 4](docs/hardware/real_robot_checklist.md#4-joint-motion-check-moves) |
+| Joint sine / step test | `joint_sine.py`, `joint_step.py` | [Motion scripts](docs/usage/motion_scripts.md) |
+| Cartesian sine / circle | `cartesian_sine.py`, `cartesian_circle.py`, `facing_circle.py` | [Motion scripts](docs/usage/motion_scripts.md) |
+| Keyboard jogging | launch with `method:=ruckig` (default), then `keyboard_control.py` | [Interactive control](docs/usage/interactive_control.md) |
+| Hand guiding GUI | `admittance_hand_guiding.py` | [Interactive control](docs/usage/interactive_control.md) |
+| External teleoperation | publish a one-point `JointTrajectory` to `/crx5ia/joint_targets` | [Interactive control](docs/usage/interactive_control.md) |
+| One arm only | `single_arm.launch.py prefix:=left_` | [Launch files](docs/usage/launch_files.md) |
+| Live force plot | `live_wrench.py` | [Recordings and reports](docs/usage/recordings_and_reports.md) |
 
-Inspect the fixed stream with:
+All launch options: `ros2 launch dual_crx_control dual_arm.launch.py --show-args`.
+All script options: `ros2 run dual_crx_control <script> --help`.
 
-```bash
-ros2 topic echo /crx5ia/joint_states --once
-ros2 topic hz /crx5ia/joint_targets
-ros2 topic hz /crx5ia/interpolated_joint_commands
-```
+## Documentation
 
-## ROS topics
-
-The canonical launch uses a namespace (default `crx5ia`). The paths below show
-the default fully qualified names; remove the `/crx5ia` prefix when referring to
-relative names inside a namespaced node.
-
-| Topic | Type | Direction and purpose |
-| --- | --- | --- |
-| `/crx5ia/left/joint_states` | `sensor_msgs/msg/JointState` | Left driver feedback |
-| `/crx5ia/right/joint_states` | `sensor_msgs/msg/JointState` | Right driver feedback |
-| `/crx5ia/joint_states` | `sensor_msgs/msg/JointState` | Merged measured feedback |
-| `/crx5ia/joint_targets` | `sensor_msgs/msg/JointState` | External or motion target input; one arm or both |
-| `/crx5ia/interpolated_joint_commands` | `sensor_msgs/msg/JointState` | 500 Hz interpolated command stream |
-| `/crx5ia/left/forward_position_controller/commands` | `std_msgs/msg/Float64MultiArray` | Left controller command |
-| `/crx5ia/right/forward_position_controller/commands` | `std_msgs/msg/Float64MultiArray` | Right controller command |
-
-Joint names are fixed as `left_J1`–`left_J6` and `right_J1`–`right_J6`. A normal
-command follows:
-
-```text
-external publisher / motion script
-        -> /crx5ia/joint_targets
-        -> interpolation_node
-        -> /crx5ia/left|right/forward_position_controller/commands
-        -> arm driver
-        -> /crx5ia/left|right/joint_states
-        -> /crx5ia/joint_states
-```
-
-The interpolator publishes at 500 Hz. For linear/cubic modes, `input_rate_hz`
-sets the expected input rate and interpolation horizon; it does not throttle the
-target publisher. For Ruckig, it sets the reference period only when
-`ruckig_target_mode:=stream`; waypoint mode keeps its limit-selected arrival
-time. For quintic, it sets the nominal minimum transition time; derivative limits
-can extend that time. Use `ros2 topic list`, `ros2 topic info <topic>`, and
-`ros2 topic echo <topic> --once` to inspect a running system.
-
-## Recording and analysis
-
-By default, trajectory scripts save results under `motion_recordings/<timestamp>/` relative to the current directory. On normal completion or `Ctrl+C`, inspect:
-
-- `joints.csv`: targets, interpolated commands, and feedback for each selected arm, with joint angles in radians.
-- `left_joints.png` and `right_joints.png`: six-joint plots for the selected arms.
-- Additional `axis_*` or `circle_*` CSV, PNG, and JSON files for Cartesian motion.
-
-For keyboard control or another command source, start the standalone recorder and press `Ctrl+C` when finished to save its plots:
-
-```bash
-ros2 run dual_crx_control record_joint_streams.py --ros-args \
-  -p output_dir:="$PWD/joint_recordings"
-```
-
-The canonical `dual_arm.launch.py` does not start a recorder automatically. All recorders label sources as `target`, `interpolated`, and `feedback`.
-
-To estimate the delay between interpolated commands and feedback, replace the CSV path with an actual recording:
-
-```bash
-ros2 run dual_crx_control analyze_latency.py \
-  'motion_recordings/<timestamp>/joints.csv' --output latency_report.json
-```
-
-CSV timestamps represent local publication or receipt times. The estimated delay includes feedback transport; it is not the robot's execution timestamp or a packet round-trip measurement. TCP traces are forward-kinematics estimates from joint feedback, not external tracking measurements.
-
-## Physical robots
-
-First prepare the FANUC driver configuration, network connections, and controller-side motion access. Then set `mock:=false` and specify the actual robot IP addresses:
-
-```bash
-ros2 launch dual_crx_control dual_arm.launch.py \
-  mock:=false rviz:=false method:=quintic input_rate_hz:=50.0 \
-  left_robot_ip:=192.168.2.100 right_robot_ip:=192.168.1.100
-```
-
-This starts drivers with motion control enabled and activates position controllers. Before sending trajectories, confirm that the modeled base placements and TCP offsets match the installation.
-
-These settings are in [dual_crx.urdf.xacro](urdf/dual_crx.urdf.xacro). Each TCP currently has a 0.035 m offset along its `ee_mount` X axis. The relative arm placement reflects an existing installation and is not calibrated automatically.
-
-The package does not provide complete link/tool collision checking. Successful mock execution or IK checks do not establish that a physical path is collision-free. `Ctrl+C` and keyboard Space stop new input; they are not hardware emergency stops. Use the installation's hardware emergency stop when an immediate stop is required.
-
-There is also a `dual_arm_readonly.launch.py` using the driver's `motion_control=0` and `initial_controller=none` settings. It currently hard-codes the IP addresses above, physical hardware, and RViz. It does not expose the main launch's `mock` and related arguments; check its settings and driver support before use.
-
-## Troubleshooting
-
-| Symptom | What to check |
+| Topic | Document |
 | --- | --- |
-| `Package 'dual_crx_control' not found` | Confirm the build succeeded and source the workspace's `install/setup.bash` in the current terminal |
-| Missing FANUC package or Xacro | Install/build and source both the driver and description packages; mock mode needs them too |
-| Waiting for joint states or interpolation | Check that the launch is running, both controllers are active, and terminals use the same `ROS_DOMAIN_ID` |
-| Keyboard control will not enable | Use `method:=quintic`, check for fresh feedback, and press the arm-selection key and `e` separately in an interactive terminal |
-| RViz cannot open | Check the graphical display environment, or run mock mode with `rviz:=false` |
-| Missing or unloadable `_ruckig` | Check that the native extension built successfully and that the active ROS/Python environment matches the build |
-| Recording directory is not writable | Set `--output-dir`, `record_output_dir`, or the recorder's `output_dir` to a writable location |
-| Missing wrench data | `dual_arm.launch.py` automatically activates `force_torque_sensor_broadcaster` for each arm; check `/crx5ia/{left,right}/force_torque_sensor_broadcaster/wrench` and controller status. Real force data requires `mock:=false`; no `wrench` launch option is needed |
-
-Useful checks:
-
-```bash
-ros2 control list_controllers -c /crx5ia/left/controller_manager
-ros2 control list_controllers -c /crx5ia/right/controller_manager
-ros2 topic echo /crx5ia/left/joint_states --once
-ros2 topic echo /crx5ia/right/joint_states --once
-```
-
-## Development and advanced tools
-
-The main directories are `launch/` for startup configuration, `config/` for controller and trajectory parameters, `scripts/` for executable entry points, `src/dual_crx_control/` for reusable implementations, and `tools/` for tests and offline utilities.
-
-After building, run package tests from the workspace root:
-
-```bash
-colcon test --packages-select dual_crx_control
-colcon test-result --verbose
-```
-
-Run the following tools from the **package root**, after sourcing ROS and the built workspace:
-
-```bash
-# Software-only integration scenarios; no FANUC hardware driver is started.
-ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 tools/smoke_motion.py
-
-# Show options for offline facing-circle placement search; no motion is published.
-python3 tools/search_facing_circle.py --help
-```
-
-[scripts/calibrate_arm_bases.py](scripts/calibrate_arm_bases.py) estimates the right base placement relative to the left from paired TCP measurements. Replace its example measurement points before use. It prints the transform and fit errors without modifying the model.
+| **Usage** | |
+| Launch files, options, single arm, starting from scripts | [docs/usage/launch_files.md](docs/usage/launch_files.md) |
+| Test trajectories, default pose, initial pose | [docs/usage/motion_scripts.md](docs/usage/motion_scripts.md) |
+| Keyboard, hand guiding, external teleoperation | [docs/usage/interactive_control.md](docs/usage/interactive_control.md) |
+| Recordings, reports, latency, live force | [docs/usage/recordings_and_reports.md](docs/usage/recordings_and_reports.md) |
+| **Setup** | |
+| One-time PC setup: what, why, checks, undo | [docs/setup/pc_setup.md](docs/setup/pc_setup.md) |
+| **Real robots** | |
+| Step-by-step real-robot checklist | [docs/hardware/real_robot_checklist.md](docs/hardware/real_robot_checklist.md) |
+| Controller status, override, payload check, alarms | [docs/hardware/fanuc_controller_status.md](docs/hardware/fanuc_controller_status.md) |
+| Troubleshooting | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| **Safety** | |
+| Protection layers, what to do after a stop | [docs/safety/safety_overview.md](docs/safety/safety_overview.md) |
+| FANUC DCS contact stop | [docs/safety/fanuc_dcs_contact_stop.md](docs/safety/fanuc_dcs_contact_stop.md) |
+| ROS collision force limiter | [docs/safety/ros_collision_limiter.md](docs/safety/ros_collision_limiter.md) |
+| Motion gate (when commands are sent) | [docs/safety/motion_gate.md](docs/safety/motion_gate.md) |
+| **Reference** | |
+| ROS topics and data flow | [docs/reference/ros_topics.md](docs/reference/ros_topics.md) |
+| Interpolation methods and limits | [docs/reference/interpolation_methods.md](docs/reference/interpolation_methods.md) |
+| Code layout, tests, dev tools | [docs/reference/code_layout_and_tests.md](docs/reference/code_layout_and_tests.md) |

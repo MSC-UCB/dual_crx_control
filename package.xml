@@ -34,6 +34,8 @@
   <!-- FANUC ROS 2 driver -->
   <exec_depend>fanuc_hardware_interface</exec_depend>
   <exec_depend>fanuc_crx_description</exec_depend>
+  <exec_depend>fanuc_controllers</exec_depend>
+  <exec_depend>fanuc_msgs</exec_depend>
 
   <!-- Offline circle planning and the existing position-command interface. -->
   <exec_depend>ament_index_python</exec_depend>
@@ -49,8 +51,10 @@
   <exec_depend>lifecycle_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
+  <exec_depend>trajectory_msgs</exec_depend>
   <exec_depend>controller_manager_msgs</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>python3-xlib</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>
