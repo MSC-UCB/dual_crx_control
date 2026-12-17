@@ -228,3 +228,42 @@ def test_client_publishes_one_point_trajectories_with_optional_derivatives():
                 {'accelerations': {'left': np.zeros(6)}}):       # accelerations need velocities
         with pytest.raises(ValueError):
             client.publish({'left': q}, **bad)
+
+
+# ---------- several joints in phase (check_motion.py all-joint cases) ----------
+
+def test_joints_option():
+    args = joint_sine.parse_args(['--joints', '3', '1', '2'])
+    assert args.joints == [1, 2, 3] and args.joint == 1
+    assert joint_sine.parse_args(['--joint', '4']).joints == [4]
+    assert joint_step.parse_args(['--step-deg', '1', '--joints', '5']).joints == [5]
+    for argv in (['--joints', '1', '1'], ['--joints', '7'], ['--joints']):
+        with pytest.raises(SystemExit):
+            joint_sine.parse_args(argv)
+
+
+def test_all_joints_move_in_phase_and_return():
+    args = joint_sine.parse_args(['--arms', 'left', 'right', '--joints', '1', '2', '3', '4', '5', '6',
+                                  '--amplitude-deg', '1', '--period', '2', '--duration', '4',
+                                  '--send-derivatives', 'acceleration', '--yes'])
+    node = fake(joint_sine.JointSine, args)
+    calls = []
+    node.client.publish.side_effect = lambda commands, *extra: calls.append(
+        ({s: q.copy() for s, q in commands.items()}, [{s: x.copy() for s, x in d.items()} for d in extra]))
+    while not node.done and node.clock < 10.:
+        node.tick()
+        node.clock += 1. / args.rate
+    assert node.outcome == 'completed' and len(calls[0][1]) == 2
+    for commands, derivatives in calls:
+        for arm in ('left', 'right'):
+            offset = commands[arm] - START[arm]
+            assert np.allclose(offset, offset[0], atol=1e-15)          # all six joints together
+            for d in derivatives:
+                assert np.allclose(d[arm], d[arm][0])
+    peak = max(abs(c['left'][0] - START['left'][0]) for c, _ in calls)
+    assert peak == pytest.approx(math.radians(1), rel=.01)
+    assert all(np.array_equal(calls[-1][0][a], START[a]) for a in ('left', 'right'))
+    assert node.title().startswith('双臂 J1–J6 正弦')
+    step = fake(joint_step.JointStep, joint_step.parse_args(['--arms', 'left', '--joints', '2', '3',
+                                                              '--step-deg', '1', '--yes']))
+    assert step.title().startswith('左臂 J2+J3 阶跃')

@@ -129,3 +129,17 @@ def test_lifecycle_without_ros(monkeypatch, scenario, expected):
     if scenario == 'success':
         for s in targets:
             np.testing.assert_allclose(published[-1][s], targets[s])
+
+
+def test_named_pose_targets(monkeypatch, capsys):
+    l_shape = motion.pose_targets('l_shape')
+    np.testing.assert_allclose(np.degrees(l_shape['left']), [0, 0, 0, 0, 60, 0], atol=1e-12)
+    np.testing.assert_allclose(np.degrees(l_shape['right']), [-90, 0, 180, 0, -60, 0], atol=1e-12)
+    for name in ('default', None):
+        for side, q in motion.pose_targets(name).items():
+            np.testing.assert_allclose(q, motion.default_targets()[side])
+    monkeypatch.setattr(motion, 'execute', lambda args: pytest.fail('Unexpected motion'))
+    assert motion.main(['--pose', 'l_shape']) == 0
+    assert 'Target pose: l_shape' in capsys.readouterr().out
+    assert motion.main(['--pose', 'nowhere']) == 2
+    assert motion.parse_args(['--pose', 'l_shape']).pose == 'l_shape'

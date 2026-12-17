@@ -22,6 +22,7 @@ from datetime import datetime
 from functools import partial
 import json
 import math
+import signal
 import time
 
 import numpy as np
@@ -51,6 +52,8 @@ ARM_NAMES = {'left': '左臂', 'right': '右臂'}
 def add_common_arguments(parser):
     parser.add_argument('--arms', nargs='+', choices=SIDES, default=list(SIDES))
     parser.add_argument('--joint', type=int, choices=range(1, 7), default=1)
+    parser.add_argument('--joints', type=int, nargs='+', choices=range(1, 7), default=None,
+                        help='Move several joints in phase (overrides --joint), e.g. --joints 1 2 3 4 5 6')
     parser.add_argument('--rate', type=float, default=50., help='Target Hz; match launch input_rate_hz')
     parser.add_argument('--initial-hold', type=float, default=1., help='Hold current joints before motion [s]')
     parser.add_argument('--final-hold', type=float, default=.5, help='Hold the start pose after motion [s]')
@@ -66,6 +69,13 @@ def add_common_arguments(parser):
 def check_common_arguments(parser, args):
     if len(set(args.arms)) != len(args.arms):
         parser.error('--arms must contain distinct arms')
+    if args.joints is None:
+        args.joints = [args.joint]
+    elif len(set(args.joints)) != len(args.joints):
+        parser.error('--joints must contain distinct joints')
+    else:
+        args.joints = sorted(args.joints)
+        args.joint = args.joints[0]
     if not math.isfinite(args.rate) or not 0 < args.rate <= 500:
         parser.error('--rate must be finite and in (0, 500]')
     for name in ('state_timeout', 'ready_timeout'):
@@ -78,6 +88,13 @@ def check_common_arguments(parser, args):
 
 def arms_label(arms):
     return '双臂' if len(arms) == 2 else ARM_NAMES[arms[0]]
+
+
+def joints_label(joints):
+    joints = list(joints)
+    if joints == list(range(1, 7)):
+        return 'J1–J6'
+    return '+'.join(f'J{j}' for j in joints)
 
 
 def query_parameters(node, target, names, timeout=1.):
@@ -231,7 +248,8 @@ class JointTestNode(Node):
         offset = 0. if t >= end else self.offset(t)
         commands = {side: q.copy() for side, q in self.starts.items()}
         for q in commands.values():
-            q[self.args.joint - 1] += offset
+            for joint in self.args.joints:
+                q[joint - 1] += offset
         return commands
 
     def sent_derivatives(self):
@@ -301,7 +319,7 @@ class JointTestNode(Node):
     def write_run_info(self):
         info = {
             'script': f'{self.label}.py', 'title': self.title(), 'arms': list(self.args.arms),
-            'joint': self.args.joint, 'settings': self.settings(),
+            'joint': self.args.joint, 'joints': list(self.args.joints), 'settings': self.settings(),
             'args': {k: v for k, v in vars(self.args).items() if isinstance(v, (int, float, str, bool, list, type(None)))},
             'started': datetime.now().isoformat(timespec='seconds'),
             'start_positions_rad': {s: list(q) for s, q in (self.starts or {}).items()},
@@ -382,7 +400,8 @@ class JointTestNode(Node):
             value = self.offset_derivative(t, order) if t < end else 0.
             derivatives.append({side: np.zeros(6) for side in commands})
             for x in derivatives[-1].values():
-                x[self.args.joint - 1] = value
+                for joint in self.args.joints:
+                    x[joint - 1] = value
         now = time.monotonic()
         if self.events:
             for side, q in commands.items():
@@ -405,31 +424,43 @@ class JointTestNode(Node):
 def run(node_class, parse_args, *, response_plot=True):
     """Entry point shared by the joint test scripts."""
     args = parse_args(remove_ros_args()[1:])
-    # Without rclpy's handler, SIGINT raises KeyboardInterrupt and the context stays
-    # alive, so the first Ctrl+C can still drive a smooth stop.
+    # Without rclpy's handler the context stays alive, so the first Ctrl+C can still
+    # drive a smooth stop. Before the start, SIGINT raises KeyboardInterrupt (it must
+    # interrupt the Enter prompt and the wait for feedback).
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = None
+    previous_handler = None
     try:
         node = node_class(args)
         node.start()
+        # While sending, SIGINT only records the request. A KeyboardInterrupt raised
+        # inside rclpy's C++ take_message comes out as a pybind11 RuntimeError and would
+        # end the script without the smooth stop.
+        requests = []
+        previous_handler = signal.signal(signal.SIGINT, lambda *_: requests.append(time.monotonic()))
+        handled = 0
         while rclpy.ok() and not node.done and not node.failed:
-            try:
-                rclpy.spin_once(node, timeout_sec=.1)
-            except KeyboardInterrupt:
+            rclpy.spin_once(node, timeout_sec=.1)
+            while handled < len(requests) and not node.done:
+                handled += 1
                 if node.stop_at is None:
                     node.request_stop()
                 else:
                     node.abort('second Ctrl+C')
         # Keep recording feedback, wrench and events for a while after the end, e.g. to see
-        # what the arm does after a contact stop (targets are no longer sent).
+        # what the arm does after a contact stop (targets are no longer sent). Ctrl+C ends it.
         extra = getattr(args, 'post_record', 0.)
         end = time.monotonic() + extra
-        while extra > 0 and rclpy.ok() and node.started_at is not None and time.monotonic() < end:
+        handled = len(requests)
+        while (extra > 0 and rclpy.ok() and node.started_at is not None and time.monotonic() < end
+               and len(requests) == handled):
             rclpy.spin_once(node, timeout_sec=.05)
     except KeyboardInterrupt:
         if node is not None:
             node.abort('Ctrl+C before start')
     finally:
+        if previous_handler is not None:
+            signal.signal(signal.SIGINT, previous_handler)
         if node is not None:
             if node.started_at is not None:
                 node.write_run_info()

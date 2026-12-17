@@ -75,7 +75,7 @@ th.n, td.n { text-align: right; }
 .settings div { display: flex; gap: 6px; padding: 3px 9px; border: 1px solid var(--rule); border-radius: 4px; font-size: .8rem; background: var(--surface); }
 .settings dt { color: var(--ink-3); }
 .settings dd { margin: 0; font-family: var(--mono); }
-.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--surface); }
 .seg button { font: 500 .85rem var(--sans); color: var(--ink-2); background: none; border: 0; padding: 6px 14px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--rule); }
 .seg button[aria-pressed="true"] { background: var(--select); color: var(--ink); }
@@ -159,6 +159,8 @@ const maxOf = a => a.reduce((m, v) => v != null && isFinite(v) && v > m ? v : m,
 const worst = (r, key, pick = Math.max) => { const v = r.arms.map(a => a.metrics[key]).filter(x => x != null); return v.length ? pick(...v) : null; };
 const forceMax = r => { const v = Object.values(r.max_force || {}).filter(x => x != null); return v.length ? Math.max(...v) : null; };
 const accFrac = r => { const v = r.arms.map(a => a.metrics.peak_acc_it / a.metrics.acc_table); return v.length ? Math.max(...v) : null; };
+const entryLabel = (r, x) => (ARM[x.arm] || x.arm) + (r.arms.some(y => y.arm === x.arm && y !== x) ? ' J' + x.joint : '');
+const jointsText = r => [...new Set(r.arms.map(a => a.joint))].map(j => 'J' + j).join(' ');
 const outcomeText = o => { const m = OUTCOME.find(([k]) => (o || '').startsWith(k)); return m ? m[1] : (o || '未记录'); };
 
 /* ---------- index ---------- */
@@ -171,7 +173,7 @@ tbody.innerHTML = runs.map((r, i) => {
   const fm = forceMax(r), af = accFrac(r), a0 = r.arms[0];
   return `<tr tabindex="0" data-i="${i}" aria-selected="false">
     <td class="n" style="text-align:left">${esc(r.time.length > 10 ? r.time.slice(11) : r.time)}</td>
-    <td><div class="t-title">${esc(r.title)}</div><div class="t-meta">${esc(r.script)}${a0 ? ' · ' + r.arms.map(a => ARM[a.arm] || a.arm).join(' + ') + ' J' + a0.joint : ''}</div></td>
+    <td><div class="t-title">${esc(r.title)}</div><div class="t-meta">${esc(r.script)}${a0 ? ' · ' + [...new Set(r.arms.map(a => ARM[a.arm] || a.arm))].join(' + ') + ' ' + jointsText(r) : ''}</div></td>
     <td>${pill(r.verdict)}</td>
     <td class="n ${fm != null && fm > r.force_limit ? 'over' : ''}">${f(fm)}</td>
     <td class="n">${f(worst(r, 'lag_ms'), 0)}</td>
@@ -211,7 +213,7 @@ function renderDetail(r) {
   const fScale = Math.max(lim * 1.25, (fm || 0) * 1.1);
   const head = `
     <div class="d-head"><h2>${esc(r.title)}</h2>${pill(r.verdict)}
-      ${r.arms.length > 1 ? `<div class="seg" role="group" aria-label="选择机械臂">${r.arms.map((x, k) => `<button type="button" data-k="${k}" aria-pressed="${k === armIndex}">${ARM[x.arm] || x.arm}</button>`).join('')}</div>` : ''}
+      ${r.arms.length > 1 ? `<div class="seg" role="group" aria-label="选择机械臂和关节">${r.arms.map((x, k) => `<button type="button" data-k="${k}" aria-pressed="${k === armIndex}">${entryLabel(r, x)}</button>`).join('')}</div>` : ''}
     </div>
     <div class="reasons">结束方式：${esc(outcomeText(r.outcome))}${r.verdict.reasons.length ? ' · ' + r.verdict.reasons.map(esc).join('；') : ''}</div>
     <div class="path">${esc(r.dir)}</div>

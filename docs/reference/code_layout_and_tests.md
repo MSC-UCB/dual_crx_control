@@ -39,8 +39,8 @@ scripts/
   nodes/                   started by the launch files
     interpolation_node, collision_force_limiter.py, stream_recovery.py
   setup/                   preparation and checks
-    move_to_default_pose.py, check_hardware.py, check_payload.py,
-    check_contact_stop.py, calibrate_arm_bases.py
+    move_to_default_pose.py, check_hardware.py, check_motion.py,
+    check_payload.py, check_contact_stop.py, calibrate_arm_bases.py
   preplanned_trajectory/   test motions
     joint_sine.py, joint_step.py, cartesian_sine.py, cartesian_circle.py,
     facing_circle.py, cartesian_probe.py
@@ -58,8 +58,8 @@ Python package `dual_crx_control`:
 | --- | --- |
 | `robot` | Joint names and order, robot description, FK/IK, stack and payload checks, stream recovery |
 | `interpolation` | Interpolation node, backends (Ruckig, quintic, …), motion gate, target clients |
-| `motion` | Motion controllers, joint test base and profiles, initial approach, circles, probe |
-| `analysis` | Recording, plots, latency analysis, HTML reports |
+| `motion` | Motion controllers, joint test base and profiles, initial approach, circles, probe, `check_motion.py` runner (`motion_check_runner.py`) |
+| `analysis` | Recording, plots, latency analysis, HTML reports; `motion_check.py`: check plan, clearance and criteria (pure functions, no ROS) |
 | `teleop` | Keyboard control |
 | `collision_force_limiter.py` | Collision force limiter |
 | `runs.py` | `runs/<time>_<script>/` folders |
@@ -72,6 +72,11 @@ The native Ruckig extension is `dual_crx_control._ruckig`.
 report) and `motion/profiles.py` (pure functions of time). For a new one: add a
 profile function with a test in `test/test_profiles.py` that checks how it starts
 and ends, and a short entry script in `scripts/preplanned_trajectory/`.
+
+To add a case to `check_motion.py`, add it under `cases:` in
+[config/check_motion.yaml](../../config/check_motion.yaml) and list it in a tier. It
+must stay within the caps in `analysis/motion_check.py` (5°, 30°/s, 4 Hz).
+`test/test_motion_check.py` checks the tier sizes.
 
 ## Tests
 
@@ -91,6 +96,7 @@ Launch-level mock tests are opt-in with environment variables:
 | `SINGLE_ARM_ROS_MOCK=1` | `test_single_arm_launch.py`: single-arm chain with a synthetic wrench |
 | `COLLISION_ROS_MOCK=1` | `test_collision_force_launch.py` |
 | `ISSUE2_ROS_MOCK=1` | `test_ruckig_mock_launch.py`: Ruckig (positions only and with velocities) and quintic in mock |
+| `CHECK_MOTION_LAUNCH_TEST=1` | `test_check_motion_launch.py`: `check_motion.py` dry run, a short run with a pose move, `Ctrl+C` (about 1.5 min) |
 | `KEYBOARD_ROS_TEST=1` | `test_keyboard.py` |
 | `ADMITTANCE_ROS_MOCK=1` (+ `ADMITTANCE_GUI_TEST=1` with a display) | `test_admittance_hand_guiding.py` |
 

@@ -13,7 +13,7 @@ import argparse
 import math
 
 from dual_crx_control.motion.joint_test import (
-    JointTestNode, add_common_arguments, arms_label, check_common_arguments, run)
+    JointTestNode, add_common_arguments, arms_label, check_common_arguments, joints_label, run)
 from dual_crx_control.motion.profiles import step_duration, step_offset
 
 MAX_STEP_DEG = 5.
@@ -31,7 +31,7 @@ class JointStep(JointTestNode):
 
     def title(self):
         a = self.args
-        return f'{arms_label(a.arms)} J{a.joint} 阶跃 {a.step_deg:+g}°，保持 {a.hold:g} s × {a.repeats}'
+        return f'{arms_label(a.arms)} {joints_label(a.joints)} 阶跃 {a.step_deg:+g}°，保持 {a.hold:g} s × {a.repeats}'
 
     def settings(self):
         a = self.args

@@ -10,7 +10,7 @@ import argparse
 import math
 
 from dual_crx_control.motion.joint_test import (
-    JointTestNode, add_common_arguments, arms_label, check_common_arguments, run)
+    JointTestNode, add_common_arguments, arms_label, check_common_arguments, joints_label, run)
 from dual_crx_control.motion.profiles import sine_offset, soft_stop_scale
 
 DERIVATIVES = ('none', 'velocity', 'acceleration')
@@ -46,7 +46,7 @@ class JointSine(JointTestNode):
 
     def title(self):
         a = self.args
-        return f'{arms_label(a.arms)} J{a.joint} 正弦 ±{a.amplitude_deg:g}°，周期 {a.period:g} s'
+        return f'{arms_label(a.arms)} {joints_label(a.joints)} 正弦 ±{a.amplitude_deg:g}°，周期 {a.period:g} s'
 
     def settings(self):
         a = self.args

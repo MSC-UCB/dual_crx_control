@@ -71,7 +71,8 @@ ros2 run dual_crx_control check_hardware.py --expect-motion
 Pass: everything from step 1, plus `motion_possible=true` on both arms, limiter
 `ARMED`, interpolation `ACTIVE`. If `motion_possible` stays false, see
 [fanuc_controller_status.md](fanuc_controller_status.md#launch-fails-or-motion_possible-stays-false).
-Keep this launch running for steps 3–5.
+Keep this launch running for steps 3–5. `check_motion.py` in step 4 repeats these
+checks itself.
 
 ## 3. Default pose (moves)
 
@@ -82,30 +83,92 @@ ros2 run dual_crx_control move_to_default_pose.py --execute --rate 100
 
 Pass: ends with `Both arms reached default pose; finished.`, exit code 0.
 
-## 4. Small joint motion (moves)
+## 4. Joint motion check (moves)
 
-One arm, one joint, 1°:
-
-```bash
-ros2 run dual_crx_control joint_sine.py --arms left --joint 1 --amplitude-deg 1 \
-  --period 4 --duration 8 --rate 100      # press Enter
-```
-
-Repeat with `--arms right` and other joints as needed. Open the run's `report.html`.
-
-Pass: verdict 通过 (pass). That means the interpolator stayed `ACTIVE`, the limiter
-stayed `ARMED`, no alarm, the arm returned to its start, and feedback follows the
-target smoothly without overshoot.
-
-To check sudden starts and stops (for example after changing acceleration or jerk
-limits), use steps, starting small and growing one run at a time:
+`check_motion.py` runs every joint of both arms through small sines and steps on
+the launch from step 2, and judges each run. Before every experiment, run the
+`quick` tier. After a configuration change (interpolation settings, payload,
+controller settings, driver), run `standard`.
 
 ```bash
-ros2 run dual_crx_control joint_step.py --arms left --joint 1 --step-deg 0.5 \
-  --hold 2 --repeats 3 --rate 100
+ros2 run dual_crx_control check_motion.py --dry-run                 # plan and clearance, no motion
+ros2 run dual_crx_control check_motion.py                           # quick, about 2.5 min
+ros2 run dual_crx_control check_motion.py --tier standard           # about 47 min
 ```
 
-Stop increasing once the peak force in the report nears 20 N.
+It reads the rate and interpolation settings from the running nodes. Arms must be at
+the default pose (step 3).
+
+| Tier | Poses | Cases |
+| --- | --- | --- |
+| `quick` | default | Both arms together, per joint: 1° sine (4 s period), 1° step. Then all 12 joints in phase, 1° sine |
+| `standard` | default, then the L pose (J2 = 0, forearm horizontal) | Each arm alone, per joint: sine 1°/4 s with positions only, then sines 5°/4 s, 5°/1.2 s, 0.5° at 2 Hz and 0.12° at 4 Hz with velocity and acceleration; steps 0.5°, 1°, 2°, 5°. Both arms together, per joint: sines 1°/4 s and 5°/4 s, steps 1° and 2°. All 12 joints in phase: sines 1°/4 s and 2°/2 s |
+
+Nothing exceeds 5°, 30°/s or 4 Hz. Known characteristics are listed under `exclude` in
+the configuration and reported as skipped with the reason: at present the J6 5° step,
+because J6 settles slowly after it ([#15](https://github.com/MSC-UCB/dual_crx_control/issues/15)). `standard` moves to the L pose and back to the
+default pose with `move_to_default_pose.py`; it asks before each pose move unless
+`--yes` is given.
+
+Before any motion it checks:
+
+- the gate is `ACTIVE` and the limiter `ARMED`;
+- feedback is fresh;
+- no other node publishes `/crx5ia/joint_targets`;
+- `check_hardware.py --expect-motion` passes;
+- the sweep of every case clears the table and the other arm, computed with forward
+  kinematics.
+
+A case that does not fit is skipped and the reason is written to the report. Steps
+go to the side with more clearance. The hand size and table height in
+[config/check_motion.yaml](../../config/check_motion.yaml) are **assumed values**
+until `clearance.measured` is set to `true`, and the report says so.
+
+**It stops everything** on a gate stop, a limiter trip, an alarm or contact stop, or
+a failed child script, and then returns to the default pose if it can. When a run
+reaches 15 N, the larger cases of that joint are skipped. Tracking failures are
+recorded and the check continues. `Ctrl+C` stops the running case smoothly, then
+ends the check.
+
+Result: `runs/<time>_check_motion/report.html` (verdict, arm × joint grid, case table
+linking to each run's own report) and `suite.json`. Exit code 0 pass (warnings
+included), 1 fail or aborted, 2 preflight failed (nothing moved).
+
+Checks measured on one arm (force, acceleration, return to start, other joints,
+gaps, step overshoot and vibration, the baseline criteria) name the arm, for example
+`left: return to start within 0.0559 deg`. In the grid, a two-arm case marks only the
+arm that missed the limit. Checks of the whole case (gate, limiter, alarms, stack
+warnings, a failed run, left/right difference) mark both arms.
+
+Pass: verdict 通过 (pass), or 警告 (warning) after reading each warning. It means, for
+every case:
+
+- the gate stayed `ACTIVE` and the limiter `ARMED`, with no alarm or stack warning;
+- the force stayed below 15 N and the acceleration below 90 % of the limit;
+- the arm returned within 0.02°;
+- the other joints of the arm moved at most max(0.03°, 3 % of the amplitude) and ended
+  within 0.02°, and the other arm stayed still;
+- there were no feedback gaps;
+- sines kept their gain;
+- step overshoot stayed below 2 % or 0.1° (the FANUC servo overshoots small wrist steps
+  by a few hundredths of a degree), and no vibration above about 4 Hz remained after a
+  step.
+
+**Relative criteria** compare with a baseline of good runs on this robot, for example
+"lag grew by more than 15 ms". They are judged only when the configuration
+fingerprint matches. Make the baseline once, from `standard` runs you accept:
+
+```bash
+ros2 run dual_crx_control check_motion.py --save-baseline runs/<time>_check_motion [more folders]
+# -> config/check_motion_baseline.yaml (refuses mock runs and mismatched settings)
+```
+
+The absolute thresholds in `config/check_motion.yaml` are initial values, to be
+revised once from the first hardware baseline.
+
+`--poses`, `--arms`, `--joints` and `--skip <case names>` narrow a run, for example
+to repeat one failed joint. For single manual runs, use `joint_sine.py` and
+`joint_step.py` ([motion_scripts.md](../usage/motion_scripts.md#joint-tests)).
 
 ## 5. Tracking delay (offline)
 

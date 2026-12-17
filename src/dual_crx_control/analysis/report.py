@@ -74,13 +74,17 @@ def load_run(run_dir):
 
 # ---------- analysis ----------
 
-def _tested_joint(run, arm):
-    if run['info'].get('joint'):
-        return int(run['info']['joint'])
+def _tested_joints(run, arm):
+    """Joints the run moved on purpose: run.json `joints` (several in phase), else `joint`."""
+    info = run['info']
+    if info.get('joints'):
+        return [int(j) for j in info['joints']]
+    if info.get('joint'):
+        return [int(info['joint'])]
     target = run['joints'][arm].get('target')
     if target is None or not len(target):
-        return 1
-    return int(np.argmax(np.ptp(target[:, 1:], axis=0))) + 1
+        return [1]
+    return [int(np.argmax(np.ptp(target[:, 1:], axis=0))) + 1]
 
 
 def _arms(run):
@@ -96,6 +100,72 @@ def best_lag(t, q, ref_t, ref_q, window, max_lag=.3, step=.002):
     lags = np.arange(0., max_lag, step)
     rms = [np.sqrt(np.mean((np.interp(t[m] - lag, ref_t, ref_q) - q[m]) ** 2)) for lag in lags]
     return float(lags[int(np.argmin(rms))])
+
+
+def max_gap_ms(times, window):
+    """Longest interval [ms] between consecutive samples that overlaps window, or None."""
+    t = np.sort(np.asarray(times, dtype=float))
+    if len(t) < 2:
+        return None
+    gaps = np.diff(t)
+    m = (t[:-1] <= window[1]) & (t[1:] >= window[0])
+    return float(gaps[m].max() * 1e3) if m.any() else None
+
+
+def sine_fit(t, q, freq):
+    """Least-squares q ≈ c + A·sin(ωt + φ) at a known frequency; (A, φ, residual RMS)."""
+    w = 2. * math.pi * freq
+    basis = np.column_stack((np.sin(w * t), np.cos(w * t), np.ones_like(t)))
+    coef = np.linalg.lstsq(basis, q, rcond=None)[0]
+    a, b = coef[0], coef[1]
+    residual = q - basis @ coef
+    return float(math.hypot(a, b)), float(math.atan2(b, a)), float(np.sqrt(np.mean(residual ** 2)))
+
+
+def sine_window(info):
+    """Full-amplitude part of a finite joint_sine run (recording time), with margin for the response."""
+    args = info.get('args') or {}
+    start = info.get('motion_start_s')
+    if info.get('script') != 'joint_sine.py' or start is None or args.get('continuous'):
+        return None
+    try:
+        period, duration, ramp = float(args['period']), float(args['duration']), float(args['ramp_time'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    lo, hi = start + ramp + .25, start + duration - ramp
+    return (lo, hi) if hi - lo >= max(period, .5) else None
+
+
+def sine_response(tg, it, fb, j, freq, window, coarse_lag):
+    """Gain and delay of the interpolated command and the feedback against the target sine.
+
+    The fitted phase gives the delay modulo one period; the feedback delay is taken
+    as the value closest to target->command delay + coarse_lag (command->feedback).
+    """
+    fits = {}
+    for name, x in (('tg', tg), ('it', it), ('fb', fb)):
+        m = (x[:, 0] >= window[0]) & (x[:, 0] <= window[1])
+        if m.sum() < 20:
+            return None
+        fits[name] = sine_fit(x[m, 0], x[m, j], freq)
+    amp, phase = fits['tg'][0], fits['tg'][1]
+    if amp < 1e-9:
+        return None
+    period, w = 1. / freq, 2. * math.pi * freq
+
+    def delay(other):
+        return ((phase - fits[other][1]) / w) % period
+
+    to_it = delay('it')
+    to_it = to_it - period if to_it >= period / 2 else to_it
+    raw = delay('fb')
+    to_fb = raw + period * round((to_it + coarse_lag - raw) / period)
+    return {'sine_freq_hz': freq, 'gain': fits['fb'][0] / amp, 'gain_it': fits['it'][0] / amp,
+            'delay_tg_it_ms': to_it * 1e3, 'delay_tg_fb_ms': to_fb * 1e3,
+            'fit_resid_deg': math.degrees(fits['fb'][2])}
+
+
+SINE_KEYS = ('sine_freq_hz', 'gain', 'gain_it', 'delay_tg_it_ms', 'delay_tg_fb_ms', 'fit_resid_deg')
 
 
 def _binned_max(t, values, g0, n):
@@ -128,6 +198,11 @@ def _steps(tg, j, fb, it_a_t, it_a, force_t, force, min_jump):
         t10, t50, t90 = crossing(.1), crossing(.5), crossing(.9)
         ma = (it_a_t >= t0) & (it_a_t < t1)
         mf = (force_t >= t0) & (force_t < t1)
+        # After settling: feedback from 0.2 s after reaching 90 % until the next jump.
+        # settle_p2p_deg: its peak to peak, including the slow creep to the target (J2
+        # under gravity). residual_p2p_deg: vibration only, after removing a 0.2 s moving
+        # average (keeps roughly 4 Hz and up; the known jerk >= 0.45 mode is 10-14 Hz).
+        settled = None if t90 is None else fb[m][times >= t90 + .2]
         rows.append({
             't': float(t0), 'delta_deg': math.degrees(delta),
             'delay_50_ms': None if t50 is None else t50 * 1e3,
@@ -135,8 +210,27 @@ def _steps(tg, j, fb, it_a_t, it_a, force_t, force, min_jump):
             'overshoot_pct': float(max(0., (progress.max() - 1.) * 100.)) if len(progress) else None,
             'peak_acc_it': float(np.degrees(np.abs(it_a[ma]).max())) if ma.any() else None,
             'peak_force': float(np.nanmax(force[mf])) if mf.any() and np.isfinite(force[mf]).any() else None,
+            'settle_p2p_deg': None if settled is None or len(settled) < 10 else float(np.degrees(np.ptp(settled[:, j]))),
+            'residual_p2p_deg': _vibration_p2p_deg(settled, j),
         })
     return rows
+
+
+VIBRATION_WINDOW_S = .2
+
+
+def _vibration_p2p_deg(samples, j, window=VIBRATION_WINDOW_S):
+    """Peak to peak of samples[:, j] minus its centred moving average over `window` s (None if too short)."""
+    if samples is None or len(samples) < 10:
+        return None
+    dt = float(np.median(np.diff(samples[:, 0])))
+    n = max(3, int(round(window / dt)) if dt > 0 else 0)
+    if len(samples) < n + 10:
+        return None
+    x = samples[:, j]
+    mean = np.convolve(x, np.ones(n) / n, mode='valid')
+    start = (n - 1) // 2
+    return float(np.degrees(np.ptp(x[start:start + len(mean)] - mean)))
 
 
 def _events(run, motion_start):
@@ -209,14 +303,19 @@ def analyze(run):
     step_script = info.get('script') == 'joint_step.py'
     step_deg = (info.get('args') or {}).get('step_deg')
 
+    window_sine = sine_window(info)
+    args = info.get('args') or {}
+    starts = info.get('start_positions_rad') or {}
     per_arm = []
-    for arm in arms:
+    for arm, j in ((arm, j) for arm in arms for j in _tested_joints(run, arm)):
         s = run['joints'][arm]
-        j = _tested_joint(run, arm)
+        joints = _tested_joints(run, arm)
         fb, it, tg = s.get('feedback'), s.get('interpolated'), s.get('target')
         if fb is None or it is None or tg is None or min(len(fb), len(it), len(tg)) < 2:
             continue
         start = fb[0, j]
+        commanded_start = starts[arm][j - 1] if arm in starts else start
+        final = fb[fb[:, 0] >= fb[-1, 0] - .2, j]
         fb_q, it_q = np.interp(g, fb[:, 0], fb[:, j]), np.interp(g, it[:, 0], it[:, j])
         fb_v, it_v = np.gradient(fb_q, GRID_S), np.gradient(it_q, GRID_S)
         fb_a, it_a = np.gradient(fb_v, GRID_S), np.gradient(it_v, GRID_S)
@@ -227,6 +326,9 @@ def analyze(run):
         table = CONTROLLER_ACCELERATION_LIMIT_DEG[j - 1]
         min_jump = math.radians(.5 * abs(step_deg)) if step_script and step_deg else math.radians(1.)
         steps = _steps(tg, j, fb, g, it_a, g, force_any, min_jump)
+        sine = None
+        if window_sine is not None:
+            sine = sine_response(tg, it, fb, j, 1. / float(args['period']), window_sine, lag if lag is not None else .09)
         if not step_script:
             for row in steps:
                 events.append({'t': row['t'], 'source': f'{arm}/target', 'level': 'warn',
@@ -244,7 +346,16 @@ def analyze(run):
                 'peak_acc_fb': float(np.degrees(np.abs(fb_a).max())),
                 'acc_table': table,
                 'other_joints': {f'J{k}': float(np.degrees(np.abs(fb[:, k] - fb[0, k]).max()))
-                                 for k in range(1, 7) if k != j},
+                                 for k in range(1, 7) if k not in joints},
+                # Same joints at the end: mean of the last 0.2 s vs the first sample.
+                'other_joints_final': {f'J{k}': float(np.degrees(abs(fb[fb[:, 0] >= fb[-1, 0] - .2, k].mean()
+                                                                     - fb[0, k])))
+                                       for k in range(1, 7) if k not in joints},
+                'return_err_deg': float(np.degrees(abs(final.mean() - commanded_start))),
+                'gap_fb_ms': max_gap_ms(fb[:, 0], window),
+                'gap_it_ms': max_gap_ms(it[:, 0], window),
+                'gap_tg_ms': max_gap_ms(tg[:, 0], window),
+                **{k: (sine or {}).get(k) for k in SINE_KEYS},
             },
             'series': {
                 'fb_q': np.degrees(fb_q - start), 'it_q': np.degrees(it_q - start),
@@ -299,7 +410,8 @@ def analyze(run):
     return {
         'id': name, 'dir': str(run['dir']), 'time': when,
         'title': info.get('title') or name, 'script': info.get('script') or name.split('_', 2)[-1] + '.py',
-        'outcome': outcome, 'settings': settings, 'verdict': verdict, 'force_limit': force_limit,
+        'outcome': outcome, 'settings': settings,
+        'arms_tested': arms, 'joints_tested': sorted({a['joint'] for a in per_arm}), 'verdict': verdict, 'force_limit': force_limit,
         'max_force': max_force, 'events': events, 'arms': per_arm,
         'grid': {'dt': GRID_S, 'n': n},
         'force': {arm: f for arm, f in force.items()},

@@ -11,9 +11,10 @@ Every script has `--help` and example commands in its header.
 
 | Script | Starts from | Motion |
 | --- | --- | --- |
-| `move_to_default_pose.py` | Measured pose | Both arms to the initial pose |
-| `joint_sine.py` | Measured pose | Smooth sine on one joint |
-| `joint_step.py` | Measured pose | Sudden steps on one joint |
+| `move_to_default_pose.py` | Measured pose | Both arms to the initial pose (or another named pose) |
+| `joint_sine.py` | Measured pose | Smooth sine on one or more joints |
+| `joint_step.py` | Measured pose | Sudden steps on one or more joints |
+| `check_motion.py` | Default pose | Sequence of joint sines and steps on every joint, judged ([checklist step 4](../hardware/real_robot_checklist.md#4-joint-motion-check-moves)) |
 | `cartesian_sine.py` | Initial pose (moves there first) | TCP sine along a world axis |
 | `cartesian_circle.py` | Initial pose (moves there first) | TCP circle |
 | `facing_circle.py` | Initial pose, then a facing pose | Both TCPs face each other and circle |
@@ -33,6 +34,9 @@ ros2 run dual_crx_control move_to_default_pose.py --execute --rate 100   # move
   detect every other command source.
 - No collision planning. Check the whole path, including hands and the other arm.
 - `Ctrl+C` stops sending; the interpolator finishes its last target.
+- `--pose <name>` moves to a pose from [config/check_motion.yaml](../../config/check_motion.yaml)
+  instead, for example `--pose l_shape` (J2 = 0, forearm horizontal). Without it, or
+  with `--pose default`, the target is the initial pose.
 
 ## Initial pose
 
@@ -63,6 +67,10 @@ Both start from the measured joints, ask for Enter (`--yes` skips), hold 1 s bef
 and 0.5 s after the motion, end exactly at the start pose, and write a report
 ([recordings_and_reports.md](recordings_and_reports.md)). Common options: `--arms left right`, `--joint 1..6`,
 `--rate`, `--output-dir`, `--no-report`.
+
+`--joints 1 2 3 4 5 6` replaces `--joint` and moves several joints with the same
+profile, in phase (same amplitude and sign on each). The report then has one tab per
+arm and joint.
 
 **`joint_sine.py`**: the amplitude ramps up over `--ramp-time` (1 s) and down over
 the last `--ramp-time` of `--duration`, so it starts and ends at rest.

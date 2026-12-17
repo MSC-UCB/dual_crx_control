@@ -25,6 +25,7 @@ install(PROGRAMS
   scripts/setup/move_to_default_pose.py
   scripts/setup/check_payload.py
   scripts/setup/check_hardware.py
+  scripts/setup/check_motion.py
   scripts/setup/check_contact_stop.py
   scripts/teleop/keyboard_control.py
   scripts/preplanned_trajectory/joint_sine.py
@@ -81,6 +82,10 @@ if(BUILD_TESTING)
   ament_add_pytest_test(joint_tests test/test_joint_tests.py TIMEOUT 60
     ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=/tmp/dual_crx_matplotlib)
   ament_add_pytest_test(report test/test_report.py TIMEOUT 60)
+  ament_add_pytest_test(motion_check test/test_motion_check.py TIMEOUT 120
+    ENV OPENBLAS_NUM_THREADS=1)
+  ament_add_pytest_test(check_motion_launch test/test_check_motion_launch.py TIMEOUT 300
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=/tmp/dual_crx_matplotlib)
 endif()
 
 install(

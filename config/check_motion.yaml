@@ -1,0 +1,101 @@
+# Acceptance check of the physical arms: scripts/setup/check_motion.py
+# (docs/hardware/real_robot_checklist.md, step 4). Angles are ROS / URDF degrees
+# (J3_ROS = J3_pendant + J2_pendant). After editing, restart check_motion.py; with
+# --symlink-install no rebuild is needed.
+#
+# The code caps every case at 5 deg, 30 deg/s and 4 Hz (analysis/motion_check.py);
+# a case beyond that is rejected, not run.
+
+# Test poses. "default" is config/initial_pose.yaml. The check starts at the default
+# pose and moves between poses with move_to_default_pose.py --pose <name>.
+poses:
+  l_shape:                 # J2 vertical, forearm horizontal, wrist as in the default pose
+    left: [0, 0, 0, 0, 60, 0]
+    right: [-90, 0, 180, 0, -60, 0]
+pose_tolerance_deg: 0.5    # both arms must be this close to the pose before every case
+
+# One entry per test motion. joint_sine: smooth sine with a 1 s amplitude ramp at each
+# end; send_derivatives: none (positions only) or acceleration (exact q + v + a).
+# joint_step: out and back `repeats` times, each level held `hold` s; the sign is
+# chosen per case from the clearance check.
+cases:
+  sine_1deg_4s:     {script: joint_sine, amplitude_deg: 1.0, period: 4.0, duration: 8.0, send_derivatives: none}
+  sine_5deg_4s:     {script: joint_sine, amplitude_deg: 5.0, period: 4.0, duration: 8.0, send_derivatives: acceleration}
+  sine_5deg_1.2s:   {script: joint_sine, amplitude_deg: 5.0, period: 1.2, duration: 6.0, send_derivatives: acceleration}
+  sine_2hz:         {script: joint_sine, amplitude_deg: 0.5, period: 0.5, duration: 5.0, send_derivatives: acceleration}
+  sine_4hz:         {script: joint_sine, amplitude_deg: 0.12, period: 0.25, duration: 5.0, send_derivatives: acceleration}
+  step_0.5:         {script: joint_step, step_deg: 0.5, hold: 1.5, repeats: 2}
+  step_1:           {script: joint_step, step_deg: 1.0, hold: 1.5, repeats: 2}
+  step_2:           {script: joint_step, step_deg: 2.0, hold: 1.5, repeats: 2}
+  step_5:           {script: joint_step, step_deg: 5.0, hold: 1.5, repeats: 2}
+  all_sine_1deg_4s: {script: joint_sine, amplitude_deg: 1.0, period: 4.0, duration: 8.0, send_derivatives: acceleration}
+  all_sine_2deg_2s: {script: joint_sine, amplitude_deg: 2.0, period: 2.0, duration: 6.0, send_derivatives: acceleration}
+
+# Known characteristics: these cases are reported as SKIP with the reason instead of
+# running. A case with several joints (all joints) is excluded if any listed joint is in it.
+exclude:
+  - joints: [6]
+    cases: [step_5]
+    reason: "settles slowly after 5 deg steps (issue #15); 2 deg steps are fine"
+
+# single: each arm, each joint alone. dual: both arms, same joint, same sign.
+# all: both arms, all six joints in phase. Within a joint, cases run in the listed
+# order (small to large); a peak force at or above thresholds.force_n skips the rest.
+tiers:
+  quick:
+    poses: [default]
+    single: []
+    dual: [sine_1deg_4s, step_1]
+    all: [all_sine_1deg_4s]
+  standard:
+    poses: [default, l_shape]
+    single: [sine_1deg_4s, sine_5deg_4s, sine_5deg_1.2s, sine_2hz, sine_4hz, step_0.5, step_1, step_2, step_5]
+    dual: [sine_1deg_4s, sine_5deg_4s, step_1, step_2]
+    all: [all_sine_1deg_4s, all_sine_2deg_2s]
+
+# Absolute criteria (A6-A13). Initial values from left J1 on 2026-12-16; idle_arm_deg
+# and residual_p2p_deg are estimates. Revise once after the first hardware baseline.
+thresholds:
+  force_n: 15.0                 # A6, 75 % of the 20 N limiter threshold
+  acceleration_fraction: 0.9    # A7, commanded peak / J519 table
+  return_deg: 0.02              # A8, mean of the last 0.2 s vs the start
+  other_joints_deg: 0.03        # A9, joints not under test, same arm, during the run: at most
+  other_joints_fraction: 0.03   #   max(other_joints_deg, fraction x amplitude); J2 drags J3 ~1.2 %
+  other_joints_final_deg: 0.02  # A9, the same joints at the end of the run
+  idle_arm_deg: 0.02            # A10, the arm that does not move
+  gap_warn_ms: 20.0             # A11, feedback / 500 Hz command receive gaps
+  gap_fail_ms: 50.0
+  overshoot_pct: 2.0            # A12: fails only above both overshoot_pct and overshoot_min_deg
+  overshoot_min_deg: 0.1        # A12, 2x the largest servo overshoot of 0.5-1 deg steps (J6, 2026-12-16)
+  residual_p2p_deg: 0.02        # A13, vibration after a step settles (slow creep removed, ~4 Hz and up)
+  rest_force_n: 10.0            # after a pose move: any |F axis| at rest
+
+# Relative criteria (R1-R8), against config/check_motion_baseline.yaml.
+relative:
+  lag_ms: 15.0                  # R1, command -> feedback
+  delay_ms: 20.0                # R2, target -> feedback (sine fit)
+  gain_low: 0.03                # R3, at <= 1 Hz
+  gain_high: 0.05               # R3, above 1 Hz
+  error_factor: 2.0             # R4, error <= max(factor x baseline, floor)
+  error_floor_deg: 0.01
+  step_timing_fraction: 0.2     # R5, 50 % delay and 10-90 % rise
+  force_n: 3.0                  # R6, above the baseline
+  dual_lag_diff_ms: 10.0        # R7, left vs right in the same run
+  lag_vs_single_ms: 10.0        # R8, dual / all-joint lag vs the single-arm cases
+
+# Clearance check before any motion (D15). The hand has no model: a cylinder of
+# hand_radius_m along the flange axis, hand_length_m from the flange. z = 0 is the
+# arm base mounting plane. Set measured: false while any of these are guesses (the
+# report then says so).
+clearance:
+  measured: true                # hand measured; nothing under the hands (2026-12-16)
+  hand_length_m: 0.25
+  hand_radius_m: 0.12
+  table_z_m: -0.3               # no table under the hands: only a floor far below
+  min_table_clearance_m: 0.05
+  min_arm_gap_m: 0.30           # between the two arm skeletons (J2 axis to hand tip)
+
+# Step sign per pose/arm(s)/joint, overriding the automatic choice (the side with
+# more clearance). Keys as in the case ids, e.g. default/left/J2 or
+# l_shape/left+right/J5; values 1 or -1. Cases that do not fit are still skipped.
+step_directions: {}

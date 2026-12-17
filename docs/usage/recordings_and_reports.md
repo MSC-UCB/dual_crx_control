@@ -24,7 +24,7 @@ All trajectory scripts (saved on normal end or `Ctrl+C`):
 | File | Content |
 | --- | --- |
 | `report.html` | **Open this.** Verdict (pass / near a limit / stopped), max force, tracking lag, peak velocity and acceleration vs. the controller table, step table. Works offline |
-| `summary.json` | The same numbers, machine-readable |
+| `summary.json` | The same numbers, machine-readable, per arm and tested joint. Also: `return_err_deg` (last 0.2 s vs. start), `gap_fb_ms` / `gap_it_ms` / `gap_tg_ms` (longest feedback / 500 Hz command / target gap while moving), `other_joints` / `other_joints_final` (largest / final deviation of the joints not under test), and for sines `gain`, `delay_tg_fb_ms` and `fit_resid_deg` from a fit at the known frequency. Step rows add `settle_p2p_deg` (peak to peak after settling, including the slow creep to the target) and `residual_p2p_deg` (vibration only: the same window minus a 0.2 s moving average, about 4 Hz and up) |
 | `run.json` | Settings, start pose, interpolator method and limits, limiter threshold, how the run ended |
 | `wrench.csv` | Force/torque of both arms |
 | `events.csv` | Limiter and interpolator state changes, controller alarms, contact stop, script events |
@@ -35,6 +35,18 @@ Regenerate a report, or compare runs on one page:
 ros2 run dual_crx_control make_report.py runs/<time>_joint_step                     # rewrite in place
 ros2 run dual_crx_control make_report.py runs/<A> runs/<B> runs/<C> -o compare.html
 ```
+
+`check_motion.py` writes one folder for the whole check,
+`runs/<time>_check_motion/`, with the case runs under `cases/`:
+
+| File | Content |
+| --- | --- |
+| `report.html` | **Open this.** Verdict, scope, arm × joint grid per pose, configuration fingerprint, case table with the failed checks; each case links to its own `report.html` |
+| `suite.json` | Plan, clearance, every check of every case (`arm` is the arm it was measured on, `null` for checks of the whole case), fingerprint |
+| `suite_events.csv` | Gate and limiter states, alarms and stack warnings for the whole check, including pose moves |
+| `cases/<time>_joint_sine/`, `cases/<time>_joint_step/` | Each case's run folder (files above), in case order |
+| `cases/<nnn>_<pose>_<arms>_<joints>_<case>.log` | Console output of each case's script; `nnn` is the number printed as `[nnn/total]` |
+| `move_to_<pose>.log` | Console output of each pose move |
 
 ## Recording other sources
 

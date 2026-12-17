@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Move both CRX arms once to the confirmed Sharpa initial pose.
+"""Move both CRX arms once to the confirmed Sharpa initial pose, or to a named test pose.
 
 Source ROS Jazzy and ws_fanuc/install/setup.bash first. With no --execute,
 only print the target (no ROS node). Stop all other motion senders first.
 Example: python3 scripts/setup/move_to_default_pose.py --execute --rate 100
+--pose <name> moves to a pose from config/check_motion.yaml (e.g. l_shape) instead.
 Match --rate to the interpolation node's input_rate_hz.
 This is joint interpolation, without collision planning. On exit the downstream
 interpolator retains its last target; Ctrl+C is NOT an emergency stop.
@@ -21,6 +22,14 @@ from dual_crx_control.robot.initial_pose import load_initial_radians
 
 def default_targets():
     return {side: np.asarray(q) for side, q in load_initial_radians().items()}
+
+
+def pose_targets(name):
+    """'default' (config/initial_pose.yaml) or a pose from config/check_motion.yaml, in radians."""
+    if name in (None, 'default'):
+        return default_targets()
+    from dual_crx_control.analysis.motion_check import load_config, pose_degrees
+    return {side: np.radians(q) for side, q in pose_degrees(load_config(), name).items()}
 
 
 class JointLimits:
@@ -51,6 +60,8 @@ class JointLimits:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--execute', action='store_true', help='Explicitly publish robot motion')
+    parser.add_argument('--pose', default='default',
+                        help='Target pose: default (config/initial_pose.yaml) or a name from config/check_motion.yaml')
     for name, value in (('rate', 100.), ('minimum-duration', 5.),
                         ('max-speed-deg-s', 10.), ('max-accel-deg-s2', 20.),
                         ('state-timeout', .5), ('startup-timeout', 15.),
@@ -58,7 +69,7 @@ def parse_args(argv=None):
         parser.add_argument('--' + name, type=float, default=value)
     args = parser.parse_args(argv)
     for name, value in vars(args).items():
-        if name != 'execute' and (not math.isfinite(value) or value <= 0):
+        if name not in ('execute', 'pose') and (not math.isfinite(value) or value <= 0):
             parser.error(f'--{name.replace("_", "-")} must be finite and positive')
     if args.rate > 500:
         parser.error('--rate must be <= 500')
@@ -109,7 +120,7 @@ def execute(args):
                                  lambda msg, side=side: feedback(side, msg), qos_profile_sensor_data)
     node.create_subscription(String, ROBOT_DESCRIPTION_TOPIC, receive_description,
                              QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-    targets = default_targets()
+    targets = pose_targets(args.pose)
     plan = None
     began = last_tick = settled = None
     deadline = time.monotonic() + args.startup_timeout
@@ -132,7 +143,7 @@ def execute(args):
                                         args.minimum_duration, math.radians(args.max_speed_deg_s),
                                         math.radians(args.max_accel_deg_s2))
                 began = now
-                node.get_logger().info(f'Moving to default pose over {plan.duration:.2f} s')
+                node.get_logger().info(f'Moving to {args.pose} pose over {plan.duration:.2f} s')
             if not fresh or not client.available():
                 raise RuntimeError('Feedback expired or interpolation subscriber disappeared')
             if any(not models[s].valid_joints(states[s][0]) for s in SIDES):
@@ -149,7 +160,7 @@ def execute(args):
                               math.radians(args.tolerance_deg) for s in SIDES)
                 settled = (now if settled is None else settled) if reached else None
                 if settled is not None and now - settled >= args.hold_time:
-                    node.get_logger().info('Both arms reached default pose; finished.')
+                    node.get_logger().info(f'Both arms reached {args.pose} pose; finished.')
                     return 0
                 if elapsed > plan.duration + args.settle_timeout:
                     raise RuntimeError('Timed out waiting for both arms to settle at target')
@@ -168,7 +179,13 @@ def execute(args):
 
 def main(argv=None):
     args = parse_args(argv)
-    for side, target in default_targets().items():
+    try:
+        targets = pose_targets(args.pose)
+    except ValueError as error:
+        print(f'--pose: {error}')
+        return 2
+    print(f'Target pose: {args.pose}', flush=True)
+    for side, target in targets.items():
         pendant = np.degrees(target)
         pendant[2] -= pendant[1]  # Display only; config and commands use ROS angles.
         print(f'{side}: pendant degrees={pendant.round(6).tolist()}', flush=True)
