@@ -124,6 +124,7 @@ def launch_setup(context):
             "active_arms": active_arms,
             "input_rate_hz": ParameterValue(LaunchConfiguration("input_rate_hz"), value_type=float),
             "method": LaunchConfiguration("method"),
+            "gc_freeze": ParameterValue(LaunchConfiguration("gc_freeze"), value_type=bool),
             "acceleration_limit_fraction": ParameterValue(
                 LaunchConfiguration("acceleration_limit_fraction"), value_type=float),
             "jerk_limit_fraction": ParameterValue(LaunchConfiguration("jerk_limit_fraction"), value_type=float),
@@ -255,6 +256,8 @@ def generate_launch_description():
         DeclareLaunchArgument("left_robot_ip",
                               default_value=EnvironmentVariable("CRX_LEFT_ROBOT_IP", default_value="")),
         DeclareLaunchArgument("input_rate_hz", default_value="100.0"),
+        DeclareLaunchArgument("gc_freeze", default_value="true", choices=["true", "false"],
+                              description="Experimental: exclude existing objects from cyclic GC in the interpolator"),
         DeclareLaunchArgument("method", default_value="ruckig", choices=["linear", "cubic", "ruckig", "quintic"]),
         DeclareLaunchArgument("acceleration_limit_fraction", default_value="1.0",
                               description="Acceleration limit as a fraction of the controller J519 acceleration table (0 < f <= 1)"),

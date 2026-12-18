@@ -45,7 +45,7 @@ from dual_crx_control.robot.joint_config import (
 INTERPOLATION_NODE = f'{TOPIC_NAMESPACE}/joint_interpolation'
 LIMITER_NODE = f'{TOPIC_NAMESPACE}/collision_force_limiter'
 INTERPOLATION_PARAMETERS = ('method', 'input_rate_hz', 'ruckig_target_timeout',
-                            'acceleration_limit_fraction', 'jerk_limit_fraction')
+                            'acceleration_limit_fraction', 'jerk_limit_fraction', 'gc_freeze')
 ARM_NAMES = {'left': '左臂', 'right': '右臂'}
 
 

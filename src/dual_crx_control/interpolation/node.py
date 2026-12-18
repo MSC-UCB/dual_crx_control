@@ -17,6 +17,7 @@ because the hardware no longer follows.
 """
 from collections import deque
 from functools import partial
+import gc
 import math
 import sys
 import time
@@ -24,7 +25,8 @@ import time
 import numpy as np
 import rclpy
 from rclpy.clock import Clock, ClockType
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
+from rclpy.impl.implementation_singleton import rclpy_implementation
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from lifecycle_msgs.msg import State
@@ -461,15 +463,31 @@ class InterpolationNode(Node):
 def main():
     rclpy.init()
     node = None
+    frozen = False
     code = 0
     try:
         node = InterpolationNode()
-        while rclpy.ok() and node.exit_code is None:
-            rclpy.spin_once(node, timeout_sec=0.1)
+        # Freezing affects the whole interpreter. Only the standalone process owns it.
+        if node.declare_parameter('gc_freeze', True, ParameterDescriptor(read_only=True)).value:
+            gc.freeze()
+            frozen = True
+            node.get_logger().info('GC freeze enabled for existing objects')
+        # A signal can invalidate the context before rclpy resets its global
+        # executor, leaving the last pending task holding a reference to the node.
+        with SingleThreadedExecutor() as executor:
+            try:
+                while rclpy.ok() and node.exit_code is None:
+                    rclpy.spin_once(node, executor=executor, timeout_sec=0.1)
+            except rclpy_implementation.RCLError:
+                # SIGTERM can invalidate the context while spin builds its wait set.
+                if rclpy.ok():
+                    raise
         code = node.exit_code or 0
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if frozen:
+            gc.unfreeze()
         if node is not None:
             node.destroy_node()
         if rclpy.ok():

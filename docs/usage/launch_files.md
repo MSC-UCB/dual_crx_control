@@ -30,6 +30,7 @@ itself**; run a motion script or teleoperation in another terminal.
 | `left_robot_ip`, `right_robot_ip` | `CRX_LEFT_ROBOT_IP`, `CRX_RIGHT_ROBOT_IP` environment variables | Set for each selected real controller |
 | `method` | `ruckig` | Interpolation: `ruckig`, `quintic`, `cubic`, `linear` ([interpolation_methods.md](../reference/interpolation_methods.md)) |
 | `input_rate_hz` | `100.0` | Rate your motion sender publishes at. Match it to the script's `--rate` |
+| `gc_freeze` | `true` | Experimental. Freeze existing Python objects in the standalone interpolator at startup |
 | `ruckig_target_timeout` | 3 input periods | Ruckig: seconds without a new target before a target in motion brakes to rest |
 | `acceleration_limit_fraction`, `jerk_limit_fraction` | `1.0`, `0.333` | Fraction of the controller's limit table |
 | `collision_force_limit` | `true` | ROS force limiter ([ros_collision_limiter.md](../safety/ros_collision_limiter.md)) |
@@ -43,6 +44,29 @@ Explicit launch arguments override the environment. Mock runs need no addresses.
 MSC Lab addresses and cabling are in [lab-infra](https://github.com/MSC-UCB/lab-infra/blob/main/docs/fanuc-crx5ia-sharpa-workspace/network.md#addresses-and-routes) **(Private doc · MSC-UCB GitHub organization membership required)**.
 
 Full list: `ros2 launch dual_crx_control dual_arm.launch.py --show-args`.
+
+## Experimental garbage collection option
+
+Both launches and the standalone interpolator enable `gc_freeze` by default.
+Pass `gc_freeze:=false` at launch to opt out. The interpolator calls `gc.freeze()`
+once before spinning and `gc.unfreeze()` before destroying the node. Automatic
+collection stays on for new objects. Cycles involving frozen objects can remain
+live until shutdown. Three [dual-arm J3 hardware trials](https://github.com/MSC-UCB/dual_crx_control/issues/16#issuecomment-7827506277)
+passed with this setting. These short runs do not establish long-term memory
+stability or guarantee a 2 ms deadline.
+
+Exiting the interpolator process releases its memory. Both launches shut down
+the entire stack if the interpolator exits. To start with fresh process memory,
+stop motion safely, stop the launch, then start it again. The new process
+freezes its own startup objects unless you opt out. No robot controller or PC
+reboot is needed.
+
+With either setting, the process owns a single-threaded ROS executor and
+shuts it down before destroying the node. This releases pending callbacks
+when a shutdown signal invalidates the ROS context.
+
+Joint test runs record `interpolation.gc_freeze` in `run.json`. Motion checks
+record the flag in the suite fingerprint without changing baseline matching.
 
 ## Rules
 
