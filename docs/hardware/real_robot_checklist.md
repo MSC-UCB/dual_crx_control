@@ -10,7 +10,8 @@ at the first step that fails.**
 - One command source at a time. Stop teleoperation and other senders first.
 - Results of each step go to `runs/<time>_<script>/` and sort together.
 
-Source ROS and the workspace in every terminal.
+Source ROS and the workspace in every terminal. Export `CRX_LEFT_ROBOT_IP` and
+`CRX_RIGHT_ROBOT_IP` from your installation. See the [MSC Lab address table](https://github.com/MSC-UCB/lab-infra/blob/main/docs/fanuc-crx5ia-sharpa-workspace/network.md#addresses-and-routes) **(Private doc · MSC-UCB GitHub organization membership required)**.
 
 ## 0. Before starting ROS
 
@@ -19,7 +20,7 @@ Source ROS and the workspace in every terminal.
 | Realtime scheduling set up ([setup](../setup/pc_setup.md#realtime-scheduling)): `ulimit -r` | `99` |
 | No other stack: `pgrep -af "ros2 launch\|ros2_control_node"` | No output |
 | Pendant, both controllers | AUTO, teach pendant switch OFF, alarms reset, no TP program running |
-| Network: `ping 192.168.2.100` (left), `ping 192.168.1.100` (right) | Both answer |
+| Network: `ping -c 1 "$CRX_LEFT_ROBOT_IP"` and `ping -c 1 "$CRX_RIGHT_ROBOT_IP"` | Both answer |
 | Payload: `ros2 run dual_crx_control check_payload.py` | Exit code 0, schedule shows `OK` |
 
 `check_payload.py` needs the controller's single RMI connection, so run it only

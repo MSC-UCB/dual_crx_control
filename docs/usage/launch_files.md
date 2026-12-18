@@ -4,7 +4,7 @@
 | --- | --- |
 | `dual_arm.launch.py` | Main entry point, both arms |
 | `single_arm.launch.py` | One arm only (`prefix:=left_` or `right_`) |
-| `dual_arm_readonly.launch.py` | Old read-only launch with hard-coded IPs. Prefer `dual_arm.launch.py read_only:=true` |
+| `dual_arm_readonly.launch.py` | Legacy read-only launch. Prefer `dual_arm.launch.py read_only:=true` |
 
 A launch starts the drivers, the force/torque and joint-state broadcasters, the
 position controllers, the 500 Hz interpolator, the collision limiter and RViz. On
@@ -27,7 +27,7 @@ itself**; run a motion script or teleoperation in another terminal.
 | `mock` | `true` | Simulated or real arms |
 | `read_only` | `false` | Connect without motion control: no interpolator, no limiter. Safe for status checks |
 | `rviz` | `true` | Open RViz |
-| `left_robot_ip`, `right_robot_ip` | `192.168.2.100`, `192.168.1.100` | Controller addresses |
+| `left_robot_ip`, `right_robot_ip` | `CRX_LEFT_ROBOT_IP`, `CRX_RIGHT_ROBOT_IP` environment variables | Set for each selected real controller |
 | `method` | `ruckig` | Interpolation: `ruckig`, `quintic`, `cubic`, `linear` ([interpolation_methods.md](../reference/interpolation_methods.md)) |
 | `input_rate_hz` | `100.0` | Rate your motion sender publishes at. Match it to the script's `--rate` |
 | `ruckig_target_timeout` | 3 input periods | Ruckig: seconds without a new target before a target in motion brakes to rest |
@@ -38,6 +38,9 @@ itself**; run a motion script or teleoperation in another terminal.
 | `auto_recover` | `false` | Restart Stream Motion automatically after a controller reset ([details](../safety/safety_overview.md#after-a-stop)) |
 | `payload_schedule`, `payload_check` | from `config/payload.yaml`, `true` | Payload schedule check ([details](../hardware/fanuc_controller_status.md#payload-schedule-check)) |
 | `out_cmd_interp_buff_target` | `8` | Driver command buffer; each entry adds about 2 ms delay |
+
+Explicit launch arguments override the environment. Mock runs need no addresses.
+MSC Lab addresses and cabling are in [lab-infra](https://github.com/MSC-UCB/lab-infra/blob/main/docs/fanuc-crx5ia-sharpa-workspace/network.md#addresses-and-routes) **(Private doc · MSC-UCB GitHub organization membership required)**.
 
 Full list: `ros2 launch dual_crx_control dual_arm.launch.py --show-args`.
 

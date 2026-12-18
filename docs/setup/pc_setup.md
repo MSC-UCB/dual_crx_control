@@ -1,5 +1,7 @@
 # One-time PC setup
 
+MSC Lab workstation status is tracked in [lab-infra](https://github.com/MSC-UCB/lab-infra/blob/main/docs/fanuc-crx5ia-sharpa-workspace/network.md#workstation-setup) **(Private doc · MSC-UCB GitHub organization membership required)**.
+
 Three settings, each done once per PC **before installing and testing**. The
 [README](../../README.md#one-time-pc-setup) has the commands only; this page explains
 what each one does, how to check it and how to undo it, plus a table of the PCs where
