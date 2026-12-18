@@ -25,6 +25,15 @@ FIELDS = ('$PAYLOAD', '$PAYLOAD_X', '$PAYLOAD_Y', '$PAYLOAD_Z')  # kg, cm, cm, c
 SCAN_SCHEDULES = range(1, 11)
 
 
+def require_controller_address(side: str, address: str) -> str:
+    address = address.strip()
+    if not address:
+        raise ValueError(
+            f"Set CRX_{side.upper()}_ROBOT_IP or supply the {side} controller address explicitly."
+        )
+    return address
+
+
 def payload_config_path():
     source = Path(__file__).resolve().parents[3] / 'config' / 'payload.yaml'
     if source.is_file():

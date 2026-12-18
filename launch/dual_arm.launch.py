@@ -35,7 +35,8 @@ Main arguments and defaults:
     one nominal input period, extending it when derivative limits require more time.
     It preserves planned q/v/a on retarget; it ignores target velocities/accelerations.
     All methods output at 500 Hz; input_rate_hz does not change the sender's frequency.
-    left_robot_ip:=192.168.2.100; right_robot_ip:=192.168.1.100 (defaults; each controller on its own NIC).
+    left_robot_ip and right_robot_ip are site settings. Defaults come from
+    CRX_LEFT_ROBOT_IP and CRX_RIGHT_ROBOT_IP.
 
 Input: /crx5ia/joint_targets (trajectory_msgs/JointTrajectory with one point: positions,
     optional velocities, optional accelerations (only with velocities); one complete arm or both arms).
@@ -56,13 +57,13 @@ from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunc
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.conditions import IfCondition
-from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import Command, EnvironmentVariable, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 from dual_crx_control.robot.description import arm_description
-from dual_crx_control.robot.payload import launch_payload
+from dual_crx_control.robot.payload import launch_payload, require_controller_address
 from dual_crx_control.robot.stack_check import refuse_running_stack
 
 
@@ -72,11 +73,15 @@ def launch_setup(context):
     mock = LaunchConfiguration("mock").perform(context) == "true"
     read_only = LaunchConfiguration("read_only").perform(context) == "true"
     buff_target = int(LaunchConfiguration("out_cmd_interp_buff_target").perform(context))
+    robot_ips = {side: LaunchConfiguration(f"{side}_robot_ip").perform(context)
+                 for side in ("right", "left")}
+    if not mock:
+        robot_ips = {side: require_controller_address(side, ip) for side, ip in robot_ips.items()}
     # Refuse a second stack on this domain (mock or physical) before touching any controller.
     refuse_running_stack(("right", "left"), interpolation=not read_only)
     # Verify the controller's payload schedule over RMI before any driver process starts.
     payload_schedules, payload_message = launch_payload(
-        [(side, LaunchConfiguration(f"{side}_robot_ip").perform(context)) for side in ("right", "left")],
+        list(robot_ips.items()),
         mock, LaunchConfiguration("payload_check").perform(context) == "true",
         LaunchConfiguration("payload_schedule").perform(context))
     collision_force_limit = LaunchConfiguration("collision_force_limit").perform(context) == "true"
@@ -91,10 +96,10 @@ def launch_setup(context):
         FindPackageShare("dual_crx_control"), "config", "dual_arm_controllers.yaml",
     ])
     right_description = arm_description(
-        driver_xacro, "right", LaunchConfiguration("right_robot_ip").perform(context), mock, read_only,
+        driver_xacro, "right", robot_ips["right"], mock, read_only,
         buff_target, payload_schedules["right"])
     left_description = arm_description(
-        driver_xacro, "left", LaunchConfiguration("left_robot_ip").perform(context), mock, read_only,
+        driver_xacro, "left", robot_ips["left"], mock, read_only,
         buff_target, payload_schedules["left"])
 
     # Driver descriptions own controller interfaces; the combined model owns global TF.
@@ -270,8 +275,10 @@ def generate_launch_description():
                               description="Stop both arms when any absolute force component exceeds this many N"),
         DeclareLaunchArgument("collision_force_lowpass_hz", default_value="100.0",
                               description="First-order low-pass cutoff on the limiter's force [Hz]; 100 is practically unfiltered, 0 = off"),
-        DeclareLaunchArgument("right_robot_ip", default_value="192.168.1.100"),
-        DeclareLaunchArgument("left_robot_ip", default_value="192.168.2.100"),
+        DeclareLaunchArgument("right_robot_ip",
+                              default_value=EnvironmentVariable("CRX_RIGHT_ROBOT_IP", default_value="")),
+        DeclareLaunchArgument("left_robot_ip",
+                              default_value=EnvironmentVariable("CRX_LEFT_ROBOT_IP", default_value="")),
         DeclareLaunchArgument("input_rate_hz", default_value="100.0"),
         DeclareLaunchArgument("method", default_value="ruckig", choices=["linear", "cubic", "ruckig", "quintic"]),
         DeclareLaunchArgument("acceleration_limit_fraction", default_value="1.0",

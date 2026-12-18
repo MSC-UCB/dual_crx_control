@@ -44,13 +44,8 @@ Protection layers: hardware E-stop, FANUC DCS contact stop, ROS collision limite
 Do these once per PC, before installing. What each does, checks and undo:
 [docs/setup/pc_setup.md](docs/setup/pc_setup.md).
 
-Already done (add a row when you set up another PC):
-
-| PC (`hostname`) | 1. Realtime | 2. UDP buffer | 3. Fast DDS fix | Still needed per user |
-| --- | --- | --- | --- | --- |
-| `msc-crx-MS-7E56` | Mingrui Yu, 2026-12-15 | Mingrui Yu, 2026-12-15 | Mingrui Yu, 2026-12-15 | `sudo usermod -aG realtime $USER`, log out and back in; `ros2 daemon stop` once |
-
-On a PC listed here, run only the last column, then go to [install](#install-and-build).
+At MSC Lab, check the [workstation setup record](https://github.com/MSC-UCB/lab-infra/blob/main/docs/fanuc-crx5ia-sharpa-workspace/network.md#workstation-setup) **(Private doc · MSC-UCB GitHub organization membership required)**
+before repeating system-wide setup.
 
 **1. Realtime scheduling** for the 500 Hz loop. Then **log out and back in**
 (`ulimit -r` prints `99`).
@@ -137,8 +132,9 @@ motion ramps back to the start; a second `Ctrl+C` stops sending at once
 
 ## Real robots
 
-Follow the [real-robot checklist](docs/hardware/real_robot_checklist.md) before the first
-motion of a session. In short:
+Set `CRX_LEFT_ROBOT_IP` and `CRX_RIGHT_ROBOT_IP` in every terminal used for real hardware.
+At MSC Lab, use the [workspace addresses](https://github.com/MSC-UCB/lab-infra/blob/main/docs/fanuc-crx5ia-sharpa-workspace/network.md#addresses-and-routes) **(Private doc · MSC-UCB GitHub organization membership required)**.
+Follow the [real-robot checklist](docs/hardware/real_robot_checklist.md) before motion.
 
 1. Pendant on both controllers: AUTO mode, teach pendant switch OFF, alarms reset,
    no TP program running.
@@ -147,7 +143,7 @@ motion of a session. In short:
    ros2 launch dual_crx_control dual_arm.launch.py mock:=false read_only:=true rviz:=false
    ros2 run dual_crx_control check_hardware.py      # second terminal
    ```
-3. Motion launch (default IPs: left `192.168.2.100`, right `192.168.1.100`). Wait for
+3. Motion launch. Wait for
    limiter `ARMED` and interpolation `ACTIVE` in the log:
    ```bash
    ros2 launch dual_crx_control dual_arm.launch.py mock:=false rviz:=false

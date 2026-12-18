@@ -1,14 +1,19 @@
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
-from launch.substitutions import Command, PathJoinSubstitution
+from launch.substitutions import Command, EnvironmentVariable, LaunchConfiguration, PathJoinSubstitution
+
+from dual_crx_control.robot.payload import require_controller_address
 
 
-def generate_launch_description():
-
+def launch_setup(context):
+    robot_ips = {
+        side: require_controller_address(side, LaunchConfiguration(f"{side}_robot_ip").perform(context))
+        for side in ("right", "left")
+    }
     namespace = "crx5ia"
 
     # --------------------------------------------------
@@ -58,7 +63,7 @@ def generate_launch_description():
     right_robot = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(fanuc_physical_launch),
         launch_arguments={
-            "robot_ip": "192.168.1.100",
+            "robot_ip": robot_ips["right"],
             "robot_series": "crx",
             "robot_model": "crx5ia",
 
@@ -81,7 +86,7 @@ def generate_launch_description():
     left_robot = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(fanuc_physical_launch),
         launch_arguments={
-            "robot_ip": "192.168.2.100",
+            "robot_ip": robot_ips["left"],
             "robot_series": "crx",
             "robot_model": "crx5ia",
 
@@ -100,9 +105,14 @@ def generate_launch_description():
         }.items(),
     )
 
+    return [right_robot, left_robot, robot_state_publisher, rviz]
+
+
+def generate_launch_description():
     return LaunchDescription([
-        right_robot,
-        left_robot,
-        robot_state_publisher,
-        rviz,
+        DeclareLaunchArgument("right_robot_ip",
+                              default_value=EnvironmentVariable("CRX_RIGHT_ROBOT_IP", default_value="")),
+        DeclareLaunchArgument("left_robot_ip",
+                              default_value=EnvironmentVariable("CRX_LEFT_ROBOT_IP", default_value="")),
+        OpaqueFunction(function=launch_setup),
     ])
