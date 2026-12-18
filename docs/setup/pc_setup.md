@@ -17,12 +17,21 @@ later ([#12](https://github.com/MSC-UCB/dual_crx_control/issues/12)).
 sudo groupadd realtime
 sudo usermod -aG realtime $USER
 printf '%s\n' \
-  '@realtime soft rtprio 99' '@realtime soft priority 99' '@realtime soft memlock unlimited' \
-  '@realtime hard rtprio 99' '@realtime hard priority 99' '@realtime hard memlock unlimited' \
+  '@realtime soft rtprio 99' '@realtime soft memlock unlimited' \
+  '@realtime hard rtprio 99' '@realtime hard memlock unlimited' \
   | sudo tee /etc/security/limits.d/99-realtime.conf
 ```
 
-**Log out and back in.** Check in a new terminal: `ulimit -r` prints `99`.
+On PCs set up with an older version of this guide, remove both
+`@realtime ... priority 99` lines from `/etc/security/limits.d/99-realtime.conf`.
+Keep `rtprio 99` and `memlock unlimited`. PAM applies `priority` as a nice value
+at login. Linux clamps 99 to +19, giving ordinary threads such as the Python
+interpolator the lowest scheduling weight under contention
+([#16](https://github.com/MSC-UCB/dual_crx_control/issues/16)).
+
+**Log out and back in.** In a fresh login session, check that `ulimit -r`
+prints `99` and `nice` prints `0`. A terminal opened from an existing desktop
+session can inherit the old nice value.
 
 From then on every launch (mock or real) logs, once per arm:
 

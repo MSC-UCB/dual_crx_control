@@ -48,14 +48,14 @@ At MSC Lab, check the [workstation setup record](https://github.com/MSC-UCB/lab-
 before repeating system-wide setup.
 
 **1. Realtime scheduling** for the 500 Hz loop. Then **log out and back in**
-(`ulimit -r` prints `99`).
+(`ulimit -r` prints `99` and `nice` prints `0`).
 
 ```bash
 sudo groupadd realtime
 sudo usermod -aG realtime $USER
 printf '%s\n' \
-  '@realtime soft rtprio 99' '@realtime soft priority 99' '@realtime soft memlock unlimited' \
-  '@realtime hard rtprio 99' '@realtime hard priority 99' '@realtime hard memlock unlimited' \
+  '@realtime soft rtprio 99' '@realtime soft memlock unlimited' \
+  '@realtime hard rtprio 99' '@realtime hard memlock unlimited' \
   | sudo tee /etc/security/limits.d/99-realtime.conf
 ```
 
