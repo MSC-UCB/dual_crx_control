@@ -22,6 +22,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
+from dual_crx_control.motion.joint_test import INTERPOLATION_NODE, query_parameters
 from dual_crx_control.robot.joint_config import (
     INTERPOLATED_COMMANDS_TOPIC, INTERPOLATION_STATE_TOPIC, JOINT_NAMES, JOINT_STATES_TOPIC,
     JOINT_TARGETS_TOPIC, SIDES, arm_topic)
@@ -49,8 +50,11 @@ def wait_until(node, predicate, timeout=20.):
     assert predicate(), 'ROS mock condition timed out'
 
 
-@pytest.mark.parametrize('method,send_velocity', [('ruckig', False), ('ruckig', True), ('quintic', False)])
-def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, send_velocity):
+@pytest.mark.parametrize('method,send_velocity,freeze', [
+    ('ruckig', False, True), ('ruckig', True, True), ('quintic', False, True),
+    ('ruckig', False, False),
+])
+def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, send_velocity, freeze):
     environment = dict(os.environ,
                        ROS_DOMAIN_ID=str(DOMAIN),
                        ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
@@ -59,7 +63,7 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, send_ve
         process = subprocess.Popen(
             ['ros2', 'launch', 'dual_crx_control', 'dual_arm.launch.py',
              'mock:=true', 'rviz:=false', 'collision_force_limit:=false',
-             f'method:={method}', 'input_rate_hz:=10.0'],
+             f'method:={method}', 'input_rate_hz:=10.0', *([] if freeze else ['gc_freeze:=false'])],
             env=environment, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True)
     rclpy.init(domain_id=DOMAIN)
@@ -87,6 +91,8 @@ def test_canonical_mock_launch_has_500hz_ruckig_stream(tmp_path, method, send_ve
                             for message in feedback))
 
         wait_until(node, has_complete_feedback)
+        params = query_parameters(node, INTERPOLATION_NODE, ['gc_freeze'])
+        assert params['gc_freeze'] is freeze
         start = {}
         for side in SIDES:
             state = next(message for message in reversed(arm_feedback[side])

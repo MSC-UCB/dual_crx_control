@@ -17,7 +17,7 @@ Source ROS and the workspace in every terminal. Export `CRX_LEFT_ROBOT_IP` and
 
 | Check | Expected |
 | --- | --- |
-| Realtime scheduling set up ([setup](../setup/pc_setup.md#realtime-scheduling)): `ulimit -r` | `99` |
+| Realtime scheduling set up ([setup](../setup/pc_setup.md#realtime-scheduling)): `ulimit -r` and `nice` in the launch terminal | `99` and `0`, respectively |
 | No other stack: `pgrep -af "ros2 launch\|ros2_control_node"` | No output |
 | Pendant, both controllers | AUTO, teach pendant switch OFF, alarms reset, no TP program running |
 | Network: `ping -c 1 "$CRX_LEFT_ROBOT_IP"` and `ping -c 1 "$CRX_RIGHT_ROBOT_IP"` | Both answer |

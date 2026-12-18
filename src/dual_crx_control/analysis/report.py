@@ -404,7 +404,8 @@ def analyze(run):
     interp = info.get('interpolation') or {}
     settings = [list(p) for p in info.get('settings', [])]
     for key, label in (('method', '插值'), ('acceleration_limit_fraction', '加速度比例'),
-                       ('jerk_limit_fraction', 'jerk 比例'), ('input_rate_hz', '插值输入频率')):
+                       ('jerk_limit_fraction', 'jerk 比例'), ('input_rate_hz', '插值输入频率'),
+                       ('gc_freeze', '插值进程 GC 冻结')):
         if interp.get(key) is not None:
             settings.append([label, f'{interp[key]:g}' if isinstance(interp[key], float) else str(interp[key])])
     return {

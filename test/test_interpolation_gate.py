@@ -1,6 +1,7 @@
 """Motion gate, tracking monitor and output guards of the interpolator (no launch, no hardware)."""
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,6 +21,47 @@ from dual_crx_control.robot.joint_config import JOINT_NAMES
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDE = 'left'
+DOMAIN = 181  # Keep test commands off the single-arm launch domain.
+
+
+@pytest.mark.parametrize('enabled,exit_code,error', [
+    (False, 0, None), (True, 0, None), (True, 1, None),
+    (True, 0, KeyboardInterrupt), (True, 0, node_module.ExternalShutdownException),
+    (True, None, RuntimeError), (True, None, node_module.rclpy_implementation.RCLError),
+    (True, 0, node_module.rclpy_implementation.RCLError),
+])
+def test_standalone_gc_lifetime(monkeypatch, enabled, exit_code, error):
+    # Exercise the real ROS parameter and teardown without freezing pytest itself.
+    calls = []
+    monkeypatch.setattr(node_module, 'gc', SimpleNamespace(
+        freeze=lambda: calls.append('freeze'), unfreeze=lambda: calls.append('unfreeze')))
+    init, destroy = rclpy.init, InterpolationNode.destroy_node
+    args = [] if enabled else ['--ros-args', '-p', 'gc_freeze:=false']
+    monkeypatch.setattr(rclpy, 'init', lambda: init(args=args, domain_id=DOMAIN))
+
+    def spin(node, executor, timeout_sec):
+        assert isinstance(executor, node_module.SingleThreadedExecutor)
+        assert node.describe_parameter('gc_freeze').read_only
+        assert node.get_parameter('gc_freeze').value is enabled
+        calls.append('spin')
+        if error:
+            if error is node_module.rclpy_implementation.RCLError and exit_code == 0:
+                rclpy.shutdown()
+            raise error()
+        node.exit_code = exit_code
+
+    def close(node):
+        calls.append('destroy')
+        return destroy(node)
+
+    monkeypatch.setattr(rclpy, 'spin_once', spin)
+    monkeypatch.setattr(InterpolationNode, 'destroy_node', close)
+    with pytest.raises(error if exit_code is None else SystemExit) as result:
+        node_module.main()
+    if exit_code is not None:
+        assert result.value.code == exit_code
+    assert calls == (['freeze', 'spin', 'unfreeze', 'destroy'] if enabled else ['spin', 'destroy'])
+    assert not rclpy.ok()
 
 
 @pytest.fixture(scope='module')
@@ -164,7 +206,7 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def make_node(description, clock):
-    rclpy.init(domain_id=189)
+    rclpy.init(domain_id=DOMAIN)
     created = []
 
     def create(method='quintic', **params):

@@ -254,8 +254,7 @@ def buffer_target(descriptions):
 def fingerprint(interpolation, limiter_threshold, monitor):
     from dual_crx_control.robot.hardware_check import fastdds_info
     return {
-        **{k: interpolation.get(k) for k in ('method', 'input_rate_hz', 'acceleration_limit_fraction',
-                                              'jerk_limit_fraction', 'ruckig_target_timeout')},
+        **interpolation,
         'collision_force_threshold_n': limiter_threshold,
         'out_cmd_interp_buff_target': buffer_target(monitor.arm_descriptions),
         'payload': payload_config(),
@@ -477,7 +476,8 @@ def main(argv=None):
     from rclpy.node import Node
     from rclpy.signals import SignalHandlerOptions
     from rclpy.utilities import remove_ros_args
-    from dual_crx_control.motion.joint_test import INTERPOLATION_NODE, LIMITER_NODE, query_parameters
+    from dual_crx_control.motion.joint_test import (
+        INTERPOLATION_NODE, INTERPOLATION_PARAMETERS, LIMITER_NODE, query_parameters)
     from dual_crx_control.robot.joint_config import JOINT_TARGETS_TOPIC
     from dual_crx_control.runs import new_run_dir
 
@@ -502,7 +502,7 @@ def main(argv=None):
             have = (monitor.description and monitor.gate and all(monitor.positions(s) is not None for s in arms))
             if have and (args.mock or monitor.limiter) and time.monotonic() - t0 > 1.:
                 break
-        interpolation = query_parameters(node, INTERPOLATION_NODE, mc.MATCH_KEYS[:5])
+        interpolation = query_parameters(node, INTERPOLATION_NODE, INTERPOLATION_PARAMETERS)
         limiter_threshold = query_parameters(node, LIMITER_NODE, ('collision_force_threshold_n',))[
             'collision_force_threshold_n']
         rate = interpolation.get('input_rate_hz')

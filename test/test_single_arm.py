@@ -30,7 +30,8 @@ spec.loader.exec_module(ad)
 
 @pytest.fixture
 def nodes():
-    rclpy.init(domain_id=187)
+    # These nodes publish actual ROS commands. Keep them off the check_motion mock domain.
+    rclpy.init(domain_id=180)
     created = []
     def create(cls, **params):
         node = cls(parameter_overrides=[Parameter(k, value=v) for k, v in params.items()])

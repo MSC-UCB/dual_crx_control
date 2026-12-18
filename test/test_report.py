@@ -57,7 +57,7 @@ def write_run(folder, *, step=True, trip_at=None, with_monitor=True):
     info = {'script': 'joint_step.py' if step else 'joint_sine.py', 'title': 'synthetic', 'arms': ['left'],
             'joint': 1, 'settings': [['阶跃', '+2°']], 'args': {'step_deg': 2.} if step else {},
             'interpolation': {'method': 'ruckig', 'acceleration_limit_fraction': 1., 'jerk_limit_fraction': 1.,
-                              'input_rate_hz': 50., 'ruckig_target_timeout': .06},
+                              'input_rate_hz': 50., 'ruckig_target_timeout': .06, 'gc_freeze': True},
             'force_limit_n': 20., 'motion_start_s': 2., 'outcome': 'completed'}
     (folder / 'run.json').write_text(json.dumps(info))
     return folder
@@ -75,6 +75,7 @@ def test_step_run_metrics_and_verdict(tmp_path):
     assert all(s['delay_50_ms'] > LAG * 1e3 for s in arm['steps'])
     assert result['max_force'] == {'left': 3., 'right': pytest.approx(1.)}
     assert ['插值', 'ruckig'] in result['settings'] and ['加速度比例', '1'] in result['settings']
+    assert ['插值进程 GC 冻结', 'True'] in result['settings']
     assert result['time'] == '2026-12-12 17:00:00'
 
 
