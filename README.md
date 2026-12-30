@@ -163,7 +163,7 @@ The launch checks the controller's payload schedule against
 | Move both arms to the default pose | `ros2 run dual_crx_control move_to_default_pose.py --execute --rate 100` | [Motion scripts](docs/usage/motion_scripts.md) |
 | Check all joints of both arms (judged, pass/fail) | `ros2 run dual_crx_control check_motion.py` | [Checklist step 4](docs/hardware/real_robot_checklist.md#4-joint-motion-check-moves) |
 | Joint sine / step test | `joint_sine.py`, `joint_step.py` | [Motion scripts](docs/usage/motion_scripts.md) |
-| Cartesian sine / circle | `cartesian_sine.py`, `cartesian_circle.py`, `facing_circle.py` | [Motion scripts](docs/usage/motion_scripts.md) |
+| Cartesian sine / circle | `cartesian_sine.py`, `cartesian_circle.py` | [Motion scripts](docs/usage/motion_scripts.md) |
 | Keyboard jogging | launch with `method:=ruckig` (default), then `keyboard_control.py` | [Interactive control](docs/usage/interactive_control.md) |
 | Hand guiding GUI | `admittance_hand_guiding.py` | [Interactive control](docs/usage/interactive_control.md) |
 | External teleoperation | publish a one-point `JointTrajectory` to `/crx5ia/joint_targets` | [Interactive control](docs/usage/interactive_control.md) |

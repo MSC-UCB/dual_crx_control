@@ -266,8 +266,6 @@ class DualCartesianController(Node):
             if self.initial_move_cycle(now):
                 self.move_to_initial = False
             return
-        if self.starts is None and not self.prepare_trajectory(now):
-            return
         if self.starts is None:
             if not self.previous:
                 self.previous = {s: q.copy() for s, q in self.positions.items()}
@@ -310,7 +308,6 @@ class DualCartesianController(Node):
             self.reject_target(error)
             return
         try:
-            self.validate_trajectory_targets(commands)
             self.accept_targets(commands)
         except ValueError as exc:
             self.reject_target(str(exc))
@@ -322,14 +319,6 @@ class DualCartesianController(Node):
         p = self.settings
         return (f"IK rate={p['rate']} Hz, amplitude={p['amplitude']} m, "
                 f"period={p['period']} s, axis={p['axis']}; orientation fixed")
-
-    def prepare_trajectory(self, now):
-        """Optional extra approach before capturing the Cartesian starting poses."""
-        return True
-
-    def validate_trajectory_targets(self, commands):
-        """Optional trajectory-specific target validation before committing a pair."""
-        return
 
     def trajectory_offset(self, elapsed):
         p = self.settings

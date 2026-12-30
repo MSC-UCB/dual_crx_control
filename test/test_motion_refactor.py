@@ -18,10 +18,8 @@ from dual_crx_control.analysis.motion_recording import JointRecording
 def test_cli_maps_units_and_leaves_defaults_to_controller():
     assert parse_parameters('cartesian_circle', []) == []
     values = {p.name: p.value for p in parse_parameters('cartesian_circle', [
-        '--radius-m', '.03', '--rate', '50', '--cycles', '2', '--no-move-to-initial',
-        '--center-midpoint', '.55', '-.38', '.35'])}
-    assert values == dict(radius=.03, rate=50., cycles=2, move_to_initial=False,
-                          center_midpoint=[.55, -.38, .35])
+        '--radius-m', '.03', '--rate', '50', '--cycles', '2', '--no-move-to-initial'])}
+    assert values == dict(radius=.03, rate=50., cycles=2, move_to_initial=False)
 
 
 def test_single_arm_csv_is_complete_and_plots_are_bounded(tmp_path, monkeypatch):

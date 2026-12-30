@@ -33,7 +33,6 @@ install(PROGRAMS
   scripts/preplanned_trajectory/cartesian_probe.py
   scripts/preplanned_trajectory/cartesian_sine.py
   scripts/preplanned_trajectory/cartesian_circle.py
-  scripts/preplanned_trajectory/facing_circle.py
   scripts/nodes/interpolation_node
   scripts/analysis/record_joint_streams.py
   scripts/analysis/analyze_latency.py

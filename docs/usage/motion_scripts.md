@@ -17,7 +17,6 @@ Every script has `--help` and example commands in its header.
 | `check_motion.py` | Default pose | Sequence of joint sines and steps on every joint, judged ([checklist step 4](../hardware/real_robot_checklist.md#4-joint-motion-check-moves)) |
 | `cartesian_sine.py` | Initial pose (moves there first) | TCP sine along a world axis |
 | `cartesian_circle.py` | Initial pose (moves there first) | TCP circle |
-| `facing_circle.py` | Initial pose, then a facing pose | Both TCPs face each other and circle |
 | `cartesian_probe.py` | Measured pose | Slow vertical push until the controller stops the arm |
 
 ## Default pose
@@ -93,16 +92,12 @@ one run at a time and stop when the peak force nears the 20 N limiter threshold.
 ```bash
 ros2 run dual_crx_control cartesian_sine.py --axis x --amplitude-m 0.02 --period 4 --cycles 2 --rate 100
 ros2 run dual_crx_control cartesian_circle.py --plane xy --radius-m 0.02 --direction ccw --period 8 --cycles 1 --rate 100
-ros2 run dual_crx_control facing_circle.py --plane xz --radius-m 0.1 --direction cw --period 3 --cycles 10 --rate 100
 ```
 
 - They **start automatically** when ready, and first **move to the initial pose**,
   so a small amplitude can still mean a large total move. `--no-move-to-initial`
-  skips that move (not the facing-pose preparation of `facing_circle.py`).
+  skips that move.
 - IK, joint limits and feedback freshness are checked while running.
-- `facing_circle.py`: **not usable on the v2 installation.** It assumes arms that face each other along world Y
-  (v1); on v2 they do along X. Try it in mock first; the placement is checked kinematically
-  only. It needs both arms.
 
 | CLI option | ROS parameter | Meaning |
 | --- | --- | --- |
@@ -111,8 +106,6 @@ ros2 run dual_crx_control facing_circle.py --plane xz --radius-m 0.1 --direction
 | `--radius-m` | `radius` | Circle radius, m |
 | `--period` | `period` | Seconds per cycle |
 | `--cycles` | `cycles` | 0 = forever |
-| `--tcp-gap-m` | `tcp_gap` | Facing gap, m |
-| `--center-midpoint X Y Z` | `center_midpoint` | Facing circle centre, world, m |
 | `--[no-]move-to-initial` | `move_to_initial` | Approach the initial pose first |
 | `--[no-]save-plot` | `save_plot` | Recording and plots |
 | `--output-dir` | `output_dir` | Parent of the run folder |
@@ -122,7 +115,7 @@ files also work; a CLI option wins over the same parameter:
 
 ```bash
 ros2 run dual_crx_control cartesian_circle.py --ros-args \
-  --params-file "$(ros2 pkg prefix --share dual_crx_control)/config/facing_circle_mock.yaml"
+  --params-file my_circle.yaml
 ```
 
 Defaults:
@@ -131,9 +124,6 @@ Defaults:
 | --- | --- |
 | `cartesian_sine.py` | X axis, 0.02 m, 4 s, forever |
 | `cartesian_circle.py` | XY plane, 0.02 m, CCW, 8 s, 1 cycle |
-| `facing_circle.py` | XZ plane, 0.1 m, CW, 3 s, 10 cycles, gap 0.02 m, centre `[0.55, -0.38, 0.35]` |
-
-`facing_circle_mock.yaml` uses a 0.2 m gap.
 
 ## Contact probe
 
