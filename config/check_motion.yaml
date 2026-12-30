@@ -9,9 +9,9 @@
 # Test poses. "default" is config/initial_pose.yaml. The check starts at the default
 # pose and moves between poses with move_to_default_pose.py --pose <name>.
 poses:
-  bent:                    # upper arms 30 deg away from each other, forearms 30 deg down, wrist as in the default pose
-    left: [0, -30, -30, -90, -90, 0]
-    right: [0, 30, 210, 90, 90, 0]
+  bent:                    # upper arms leaning back 30 deg, forearms 30 deg down, wrist joints as in the default pose
+    left: [0, -30, -60, -90, -90, 0]
+    right: [0, 30, 240, 90, 90, 0]
 pose_tolerance_deg: 0.5    # both arms must be this close to the pose before every case
 
 # One entry per test motion. joint_sine: smooth sine with a 1 s amplitude ramp at each
