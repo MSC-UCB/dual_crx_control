@@ -24,15 +24,15 @@ def description():
 
 def test_pendant_roundtrip():
     expected_ros_degrees = {
-        'left': [0, 30, -30, 0, 60, 0],
-        'right': [-90, -30, 210, 0, -60, 0],
+        'left': [0, -30, -30, -90, -90, 0],
+        'right': [0, 30, 210, 90, 90, 0],
     }
-    for side, q in motion.default_targets().items():
+    for side, q in motion.pose_targets('bent').items():   # J2 != 0, so the pendant's J3 differs
         degrees = np.degrees(q)
         np.testing.assert_allclose(degrees, expected_ros_degrees[side], atol=1e-12)
         degrees[2] -= degrees[1]
-        expected_pendant = ([0, 30, -60, 0, 60, 0] if side == 'left'
-                            else [-90, -30, 240, 0, -60, 0])
+        expected_pendant = ([0, -30, 0, -90, -90, 0] if side == 'left'
+                            else [0, 30, 180, 90, 90, 0])
         np.testing.assert_allclose(degrees, expected_pendant, atol=1e-12)
 
 
@@ -132,14 +132,14 @@ def test_lifecycle_without_ros(monkeypatch, scenario, expected):
 
 
 def test_named_pose_targets(monkeypatch, capsys):
-    l_shape = motion.pose_targets('l_shape')
-    np.testing.assert_allclose(np.degrees(l_shape['left']), [0, 0, 0, 0, 60, 0], atol=1e-12)
-    np.testing.assert_allclose(np.degrees(l_shape['right']), [-90, 0, 180, 0, -60, 0], atol=1e-12)
+    bent = motion.pose_targets('bent')
+    np.testing.assert_allclose(np.degrees(bent['left']), [0, -30, -30, -90, -90, 0], atol=1e-12)
+    np.testing.assert_allclose(np.degrees(bent['right']), [0, 30, 210, 90, 90, 0], atol=1e-12)
     for name in ('default', None):
         for side, q in motion.pose_targets(name).items():
             np.testing.assert_allclose(q, motion.default_targets()[side])
     monkeypatch.setattr(motion, 'execute', lambda args: pytest.fail('Unexpected motion'))
-    assert motion.main(['--pose', 'l_shape']) == 0
-    assert 'Target pose: l_shape' in capsys.readouterr().out
+    assert motion.main(['--pose', 'bent']) == 0
+    assert 'Target pose: bent' in capsys.readouterr().out
     assert motion.main(['--pose', 'nowhere']) == 2
-    assert motion.parse_args(['--pose', 'l_shape']).pose == 'l_shape'
+    assert motion.parse_args(['--pose', 'bent']).pose == 'bent'

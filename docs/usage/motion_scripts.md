@@ -35,7 +35,7 @@ ros2 run dual_crx_control move_to_default_pose.py --execute --rate 100   # move
 - No collision planning. Check the whole path, including hands and the other arm.
 - `Ctrl+C` stops sending; the interpolator finishes its last target.
 - `--pose <name>` moves to a pose from [config/check_motion.yaml](../../config/check_motion.yaml)
-  instead, for example `--pose l_shape` (J2 = 0, forearm horizontal). Without it, or
+  instead, for example `--pose bent` (upper arms leaning back). Without it, or
   with `--pose default`, the target is the initial pose.
 
 ## Initial pose
@@ -46,10 +46,10 @@ J1–J6:
 
 | Arm | ROS / URDF | FANUC pendant |
 | --- | --- | --- |
-| Left | `0, 30, -30, 0, 60, 0` | `0, 30, -60, 0, 60, 0` |
-| Right | `-90, -30, 210, 0, -60, 0` | `-90, -30, 240, 0, -60, 0` |
+| Left | `0, 0, 0, -90, -90, 0` | `0, 0, 0, -90, -90, 0` |
+| Right | `0, 0, 180, 90, 90, 0` | `0, 0, 180, 90, 90, 0` |
 
-Only J3 differs: `J3_ROS = J3_pendant + J2_pendant`. After editing the file,
+`J3_ROS = J3_pendant + J2_pendant`; the two agree here because J2 = 0. After editing the file,
 restart whatever reads it (with `--symlink-install` no rebuild is needed). Real
 launches never move to this pose on their own.
 
@@ -100,7 +100,8 @@ ros2 run dual_crx_control facing_circle.py --plane xz --radius-m 0.1 --direction
   so a small amplitude can still mean a large total move. `--no-move-to-initial`
   skips that move (not the facing-pose preparation of `facing_circle.py`).
 - IK, joint limits and feedback freshness are checked while running.
-- `facing_circle.py`: try it in mock first; the placement is checked kinematically
+- `facing_circle.py`: **not usable on the v2 installation.** It assumes arms that face each other along world Y
+  (v1); on v2 they do along X. Try it in mock first; the placement is checked kinematically
   only. It needs both arms.
 
 | CLI option | ROS parameter | Meaning |

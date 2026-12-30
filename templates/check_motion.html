@@ -118,7 +118,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&
 const f = (x, d = 1) => (x == null || !isFinite(x)) ? '–' : Number(x).toFixed(d);
 const LV = { PASS: '通过', WARN: '警告', FAIL: '未通过', SKIP: '跳过' };
 const ARM = { left: '左臂', right: '右臂' };
-const POSE = { default: '默认位姿', l_shape: 'L 形位姿' };
+const POSE = { default: '默认位姿', bent: '弯曲位姿', l_shape: 'L 形位姿' };
 const v = DATA.verdict || { level: 'SKIP', notes: [] };
 const s = DATA.scope || {};
 const fp = DATA.fingerprint || {};

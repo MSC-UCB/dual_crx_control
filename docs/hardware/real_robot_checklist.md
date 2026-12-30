@@ -103,11 +103,11 @@ the default pose (step 3).
 | Tier | Poses | Cases |
 | --- | --- | --- |
 | `quick` | default | Both arms together, per joint: 1° sine (4 s period), 1° step. Then all 12 joints in phase, 1° sine |
-| `standard` | default, then the L pose (J2 = 0, forearm horizontal) | Each arm alone, per joint: sine 1°/4 s with positions only, then sines 5°/4 s, 5°/1.2 s, 0.5° at 2 Hz and 0.12° at 4 Hz with velocity and acceleration; steps 0.5°, 1°, 2°, 5°. Both arms together, per joint: sines 1°/4 s and 5°/4 s, steps 1° and 2°. All 12 joints in phase: sines 1°/4 s and 2°/2 s |
+| `standard` | default, then the bent pose (upper arms leaning back, forearms down) | Each arm alone, per joint: sine 1°/4 s with positions only, then sines 5°/4 s, 5°/1.2 s, 0.5° at 2 Hz and 0.12° at 4 Hz with velocity and acceleration; steps 0.5°, 1°, 2°, 5°. Both arms together, per joint: sines 1°/4 s and 5°/4 s, steps 1° and 2°. All 12 joints in phase: sines 1°/4 s and 2°/2 s |
 
 Nothing exceeds 5°, 30°/s or 4 Hz. Known characteristics are listed under `exclude` in
 the configuration and reported as skipped with the reason: at present the J6 5° step,
-because J6 settles slowly after it ([#15](https://github.com/MSC-UCB/dual_crx_control/issues/15)). `standard` moves to the L pose and back to the
+because J6 settles slowly after it ([#15](https://github.com/MSC-UCB/dual_crx_control/issues/15)). `standard` moves to the bent pose and back to the
 default pose with `move_to_default_pose.py`; it asks before each pose move unless
 `--yes` is given.
 

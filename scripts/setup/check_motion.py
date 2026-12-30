@@ -7,7 +7,7 @@ Terminal 2, both arms at the default pose (move_to_default_pose.py --execute):
     ros2 run dual_crx_control check_motion.py --dry-run          # plan and clearance only
     ros2 run dual_crx_control check_motion.py                    # quick: about 2.5 min
     ros2 run dual_crx_control check_motion.py --tier standard    # two poses, about 47 min
-    ros2 run dual_crx_control check_motion.py --tier standard --poses l_shape --arms left --joints 2
+    ros2 run dual_crx_control check_motion.py --tier standard --poses bent --arms left --joints 2
     ros2 run dual_crx_control check_motion.py --save-baseline runs/<A> runs/<B> runs/<C>
 
 Runs the existing joint_sine.py / joint_step.py once per case from
