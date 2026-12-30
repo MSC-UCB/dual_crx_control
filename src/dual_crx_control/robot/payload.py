@@ -16,6 +16,7 @@ import json
 import math
 import re
 import socket
+import time
 from pathlib import Path
 
 import yaml
@@ -23,6 +24,8 @@ import yaml
 RMI_PORT = 16001
 FIELDS = ('$PAYLOAD', '$PAYLOAD_X', '$PAYLOAD_Y', '$PAYLOAD_Z')  # kg, cm, cm, cm
 SCAN_SCHEDULES = range(1, 11)
+WAIT_FOR_COMMAND_DONE = 2556955  # RMI: still executing an earlier command, e.g. the abort of a driver that just exited
+BUSY_TIMEOUT_S, BUSY_RETRY_S = 15., .2
 
 
 def require_controller_address(side: str, address: str) -> str:
@@ -135,7 +138,12 @@ class RMIReader:
                 return reply
 
     def read_variable(self, name):
-        reply = self._request({'Command': 'FRC_ReadVariable', 'VariableName': name}, 'Command')
+        deadline = time.monotonic() + BUSY_TIMEOUT_S
+        while True:
+            reply = self._request({'Command': 'FRC_ReadVariable', 'VariableName': name}, 'Command')
+            if reply.get('ErrorID') != WAIT_FOR_COMMAND_DONE or time.monotonic() >= deadline:
+                break
+            time.sleep(BUSY_RETRY_S)
         if reply.get('ErrorID', 0) != 0 or reply.get('Command') != 'FRC_ReadVariable':
             raise RuntimeError(f'{self.ip}: reading {name} failed: {reply}')
         return float(reply['VariableValue'])

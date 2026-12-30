@@ -26,8 +26,8 @@ def fanuc_number(v):
 class FakeRMI:
     """Port 1 answers FRC_Connect_STMO with port 2; port 2 serves FRC_ReadVariable."""
 
-    def __init__(self, schedules, refuse_connect=False):
-        self.schedules, self.refuse = schedules, refuse_connect
+    def __init__(self, schedules, refuse_connect=False, busy_replies=0):
+        self.schedules, self.refuse, self.busy_replies = schedules, refuse_connect, busy_replies
         self.log, self.disconnected, self.open_sessions = [], 0, 0
         self.main = self._listen()
         self.session = self._listen()
@@ -90,6 +90,11 @@ class FakeRMI:
                          '$PAYLOAD_Y': p['cg_cm'][1], '$PAYLOAD_Z': p['cg_cm'][2]}[field]
                 # An unrelated packet first, as the controller may interleave replies.
                 conn.sendall(b'{"Command" : "FRC_GetStatus", "ErrorID" : 0}\r\n')
+                if self.busy_replies > 0:   # as the controllers do right after a driver exits
+                    self.busy_replies -= 1
+                    conn.sendall(b'{"Command" : "FRC_ReadVariable", "ErrorID" : 2556955, "VariableName" : "", '
+                                 b'"VariableType" : "INTEGER", "VariableValue" : 0}\r\n')
+                    continue
                 conn.sendall((f'{{"Command" : "FRC_ReadVariable", "ErrorID" : 0, "VariableName" : '
                               f'"{name}", "VariableValue" : {fanuc_number(value)}}}\r\n').encode())
         self.open_sessions -= 1
@@ -122,6 +127,17 @@ def test_match_passes_and_always_disconnects():
     assert fake.disconnected == 1
     sent = {m.get('Command') or m.get('Communication') for m in fake.log}
     assert sent == {'FRC_Connect_STMO', 'FRC_ReadVariable', 'FRC_Disconnect'}  # read-only
+
+
+def test_a_busy_controller_is_asked_again(monkeypatch):
+    monkeypatch.setattr(payload, 'BUSY_RETRY_S', .01)
+    fake = FakeRMI({2: SHARPA_L}, busy_replies=3)
+    payload.verify([('left', '127.0.0.1')], config(), reader_factory=fake.reader)
+    assert fake.busy_replies == 0
+    monkeypatch.setattr(payload, 'BUSY_TIMEOUT_S', .05)
+    fake = FakeRMI({2: SHARPA_L}, busy_replies=1000)
+    with pytest.raises(RuntimeError, match='2556955'):   # gives up, with the controller's reply
+        payload.verify([('left', '127.0.0.1')], config(), reader_factory=fake.reader)
 
 
 def test_renumbered_schedule_is_rejected_with_hint():
