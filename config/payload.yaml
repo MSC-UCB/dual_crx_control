@@ -4,16 +4,17 @@
 # over RMI and refuses to start if mass or CG differ beyond `tolerance`.
 #
 # Units follow the pendant payload screen: mass in kg, CG in cm (flange frame).
-# Values measured from the controllers on 2026-12-10; left/right CG X/Y are mirrored.
+# Values read from the controllers on 2026-12-30, after the hands were turned 180 deg about
+# the flange axis for the v2 installation. The CG is that of open hands.
 # Different end effector: update this file, or launch with payload_check:=false.
 left:
   schedule: 2
   mass_kg: 1.30
-  cg_cm: [-0.078, -0.848, 8.944]
+  cg_cm: [0.080, -0.848, 8.944]
 right:
   schedule: 2
   mass_kg: 1.30
-  cg_cm: [0.078, 0.848, 8.944]
+  cg_cm: [-0.080, -0.850, 8.944]
 tolerance:
   mass_kg: 0.02
   cg_cm: 0.5
