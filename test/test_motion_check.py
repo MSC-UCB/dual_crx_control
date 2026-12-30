@@ -156,10 +156,10 @@ def test_clearance_and_step_direction(config, geometry):
     assert by_id['default/left/J2/sine_5deg_4s'].clearance['lowest_m'] == pytest.approx(.43, abs=.02)
     assert by_id['default/left/J2/sine_5deg_4s'].clearance['table_clearance_m'] == pytest.approx(
         by_id['default/left/J2/sine_5deg_4s'].clearance['lowest_m'] - radius)
-    # J1 does not change the height; the bent pose is far above the table too.
+    # J1 does not change the height; the bent pose, forearms down, stays above the table.
     j1 = [c.clearance['lowest_m'] for c in plan if c.pose == 'default' and c.joints == (1,) and c.arms == ('left',)]
     assert max(j1) - min(j1) < .005
-    assert min(c.clearance['lowest_m'] for c in plan if c.pose == 'bent' and c.clearance) > .35
+    assert min(c.clearance['lowest_m'] for c in plan if c.pose == 'bent' and c.clearance) > .15
     # Steps go up: left J2 negative, right J2 positive; one sign per arm and joint.
     signs = {}
     for c in plan:
@@ -445,13 +445,13 @@ def test_baseline_refuses_mixed_or_mock_runs():
 
 
 def test_pose_degrees(config):
-    assert mc.pose_degrees(config, 'bent') == {'left': [0., -30., -30., -90., -90., 0.],
-                                               'right': [0., 30., 210., 90., 90., 0.]}
-    assert mc.pose_degrees(config, 'default')['left'] == [0., 0., 0., -90., -90., 0.]
+    assert mc.pose_degrees(config, 'bent') == {'left': [0., -30., -60., -90., -90., 0.],
+                                               'right': [0., 30., 240., 90., 90., 0.]}
+    assert mc.pose_degrees(config, 'default')['left'] == [0., -15., -15., -90., -90., 0.]
     with pytest.raises(ValueError):
         mc.pose_degrees(config, 'nowhere')
     # Both test poses are mirror images: right J2 = -left J2, right J3 = 180 - left J3.
     for name in ('default', 'bent'):
         p = mc.pose_degrees(config, name)
         assert p['right'][1] == -p['left'][1] and p['right'][2] == 180 - p['left'][2]
-    assert not math.isclose(mc.pose_degrees(config, 'bent')['left'][1], 0.)
+    assert not math.isclose(mc.pose_degrees(config, 'bent')['left'][1], -15.)

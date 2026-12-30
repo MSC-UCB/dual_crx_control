@@ -34,7 +34,7 @@ ros2 run dual_crx_control move_to_default_pose.py --execute --rate 100   # move
 - No collision planning. Check the whole path, including hands and the other arm.
 - `Ctrl+C` stops sending; the interpolator finishes its last target.
 - `--pose <name>` moves to a pose from [config/check_motion.yaml](../../config/check_motion.yaml)
-  instead, for example `--pose bent` (upper arms leaning back). Without it, or
+  instead, for example `--pose bent` (leaning further back, forearms down). Without it, or
   with `--pose default`, the target is the initial pose.
 
 ## Initial pose
@@ -45,10 +45,10 @@ J1–J6:
 
 | Arm | ROS / URDF | FANUC pendant |
 | --- | --- | --- |
-| Left | `0, 0, 0, -90, -90, 0` | `0, 0, 0, -90, -90, 0` |
-| Right | `0, 0, 180, 90, 90, 0` | `0, 0, 180, 90, 90, 0` |
+| Left | `0, -15, -15, -90, -90, 0` | `0, -15, 0, -90, -90, 0` |
+| Right | `0, 15, 195, 90, 90, 0` | `0, 15, 180, 90, 90, 0` |
 
-`J3_ROS = J3_pendant + J2_pendant`; the two agree here because J2 = 0. After editing the file,
+Only J3 differs: `J3_ROS = J3_pendant + J2_pendant`. After editing the file,
 restart whatever reads it (with `--symlink-install` no rebuild is needed). Real
 launches never move to this pose on their own.
 

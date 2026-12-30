@@ -11,9 +11,9 @@
   <xacro:arg name="right_xyz" default="0.03340744 -0.99546257 0.01093060"/>
   <xacro:arg name="right_rpy" default="0.01335405 -0.02065696 -1.54875984"/>
   -->
-  <!-- v2 installation: both bases face the same way, 1.3 m apart along the left base's X axis.
-       NOMINAL design values, not calibrated yet (scripts/setup/calibrate_arm_bases.py). -->
-  <xacro:arg name="right_xyz" default="1.3 0 0"/>
+  <!-- v2 installation: both bases face the same way, about 1.15 m apart along the left base's
+       X axis. The distance is a rough measurement, the rest design values; not calibrated yet (scripts/setup/calibrate_arm_bases.py). -->
+  <xacro:arg name="right_xyz" default="1.15 0 0"/>
   <xacro:arg name="right_rpy" default="0 0 0"/>
   <xacro:arg name="table_collision_size" default="0.30"/>
 
