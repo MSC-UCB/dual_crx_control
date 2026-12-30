@@ -4,7 +4,7 @@
 Source ROS Jazzy and ws_fanuc/install/setup.bash first. With no --execute,
 only print the target (no ROS node). Stop all other motion senders first.
 Example: python3 scripts/setup/move_to_default_pose.py --execute --rate 100
---pose <name> moves to a pose from config/check_motion.yaml (e.g. l_shape) instead.
+--pose <name> moves to a pose from config/check_motion.yaml (e.g. bent) instead.
 Match --rate to the interpolation node's input_rate_hz.
 This is joint interpolation, without collision planning. On exit the downstream
 interpolator retains its last target; Ctrl+C is NOT an emergency stop.

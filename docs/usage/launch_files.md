@@ -105,7 +105,7 @@ ros2 launch dual_crx_control single_arm.launch.py prefix:=left_ mock:=true rviz:
   ```
 
   `joint_sine.py` / `joint_step.py` take `--arms left`. `keyboard_control.py` selects
-  its arm with keys `1`/`2`. `facing_circle.py` needs both arms.
+  its arm with keys `1`/`2`.
 
 ## Starting a launch from a script or agent
 

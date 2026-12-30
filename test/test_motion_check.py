@@ -40,7 +40,7 @@ def test_config_tiers_match_the_plan(config):
     quick = mc.build_plan(config, 'quick')
     standard = mc.build_plan(config, 'standard')
     assert len(quick) == 13 and len(standard) == 268
-    assert {c.pose for c in quick} == {'default'} and {c.pose for c in standard} == {'default', 'l_shape'}
+    assert {c.pose for c in quick} == {'default'} and {c.pose for c in standard} == {'default', 'bent'}
     # Order: single-arm (arm, joint, small to large), then dual-arm, then all joints; per pose.
     first = [c.id for c in standard[:10]]
     assert first[0] == 'default/left/J1/sine_1deg_4s' and first[8] == 'default/left/J1/step_5'
@@ -56,8 +56,8 @@ def test_config_tiers_match_the_plan(config):
 
 
 def test_selections_only_remove_cases(config):
-    plan = mc.build_plan(config, 'standard', poses=['l_shape'], arms=['left'], joints=[2], skip={'step_5'})
-    assert [c.id for c in plan] == [f'l_shape/left/J2/{n}' for n in
+    plan = mc.build_plan(config, 'standard', poses=['bent'], arms=['left'], joints=[2], skip={'step_5'})
+    assert [c.id for c in plan] == [f'bent/left/J2/{n}' for n in
                                     ('sine_1deg_4s', 'sine_5deg_4s', 'sine_5deg_1.2s', 'sine_2hz', 'sine_4hz',
                                      'step_0.5', 'step_1', 'step_2')]
     # Dual-arm cases need both arms, all-joint cases all six joints.
@@ -72,7 +72,7 @@ def test_selections_only_remove_cases(config):
 def test_excluded_cases_stay_in_the_plan_as_skip(config):
     plan = mc.build_plan(config, 'standard')
     skipped = [c.id for c in plan if c.skip]
-    assert sorted(skipped) == sorted(f'{pose}/{arm}/J6/step_5' for pose in ('default', 'l_shape')
+    assert sorted(skipped) == sorted(f'{pose}/{arm}/J6/step_5' for pose in ('default', 'bent')
                                      for arm in ('left', 'right'))
     assert all('J6' in c.skip and 'settles slowly' in c.skip for c in plan if c.skip)
     # Still 268 cases; the J6 cell of the overview is not made worse by the skip.
@@ -147,19 +147,19 @@ def test_segment_distance():
 
 
 def test_clearance_and_step_direction(config, geometry):
-    """Values from the plan's offline analysis (journal 2026-12-16 section 3.6), with the assumed hand."""
+    """The shipped poses and base placement (v2 installation), with the assumed hand."""
     plan = mc.apply_clearance(mc.build_plan(config, 'standard'), config, geometry)
     assert not [c.id for c in plan if c.skip and 'excluded' not in c.skip]   # only the configured exclusions
     by_id = {c.id: c for c in plan}
     radius = config['clearance']['hand_radius_m']
-    # Default pose, left J2 +-5 deg: the hand tip comes down to about 0.10 m.
-    assert by_id['default/left/J2/sine_5deg_4s'].clearance['lowest_m'] == pytest.approx(.10, abs=.01)
+    # Default pose, left J2 +-5 deg: the hand tip comes down to about 0.43 m.
+    assert by_id['default/left/J2/sine_5deg_4s'].clearance['lowest_m'] == pytest.approx(.43, abs=.02)
     assert by_id['default/left/J2/sine_5deg_4s'].clearance['table_clearance_m'] == pytest.approx(
         by_id['default/left/J2/sine_5deg_4s'].clearance['lowest_m'] - radius)
-    # J1 does not change the height; the L pose is far above the table.
+    # J1 does not change the height; the bent pose is far above the table too.
     j1 = [c.clearance['lowest_m'] for c in plan if c.pose == 'default' and c.joints == (1,) and c.arms == ('left',)]
     assert max(j1) - min(j1) < .005
-    assert min(c.clearance['lowest_m'] for c in plan if c.pose == 'l_shape' and c.clearance) > .45
+    assert min(c.clearance['lowest_m'] for c in plan if c.pose == 'bent' and c.clearance) > .35
     # Steps go up: left J2 negative, right J2 positive; one sign per arm and joint.
     signs = {}
     for c in plan:
@@ -167,7 +167,7 @@ def test_clearance_and_step_direction(config, geometry):
             signs.setdefault((c.pose, c.arms, c.joints), set()).add(c.direction)
     assert all(len(s) == 1 for s in signs.values())
     assert signs[('default', ('left',), (2,))] == {-1} and signs[('default', ('right',), (2,))] == {1}
-    assert min(c.clearance['arm_gap_m'] for c in plan if c.clearance) > .6
+    assert min(c.clearance['arm_gap_m'] for c in plan if c.clearance) > .35
 
 
 def test_step_directions_override(config, geometry):
@@ -186,7 +186,7 @@ def test_step_directions_override(config, geometry):
 
 def test_clearance_skips_what_does_not_fit(config, geometry):
     tight = copy.deepcopy(config)
-    tight['clearance']['hand_radius_m'] = .07
+    tight['clearance']['hand_radius_m'] = .39   # leaves less than 5 cm below the largest J2 sines only
     plan = mc.apply_clearance(mc.build_plan(tight, 'standard', poses=['default'], arms=['left'], joints=[1, 2]),
                               tight, geometry)
     skipped = {c.name for c in plan if c.skip}
@@ -445,13 +445,13 @@ def test_baseline_refuses_mixed_or_mock_runs():
 
 
 def test_pose_degrees(config):
-    assert mc.pose_degrees(config, 'l_shape') == {'left': [0., 0., 0., 0., 60., 0.],
-                                                  'right': [-90., 0., 180., 0., -60., 0.]}
-    assert mc.pose_degrees(config, 'default')['left'] == [0., 30., -30., 0., 60., 0.]
+    assert mc.pose_degrees(config, 'bent') == {'left': [0., -30., -30., -90., -90., 0.],
+                                               'right': [0., 30., 210., 90., 90., 0.]}
+    assert mc.pose_degrees(config, 'default')['left'] == [0., 0., 0., -90., -90., 0.]
     with pytest.raises(ValueError):
         mc.pose_degrees(config, 'nowhere')
     # Both test poses are mirror images: right J2 = -left J2, right J3 = 180 - left J3.
-    for name in ('default', 'l_shape'):
+    for name in ('default', 'bent'):
         p = mc.pose_degrees(config, name)
         assert p['right'][1] == -p['left'][1] and p['right'][2] == 180 - p['left'][2]
-    assert not math.isclose(mc.pose_degrees(config, 'l_shape')['left'][1], 30.)
+    assert not math.isclose(mc.pose_degrees(config, 'bent')['left'][1], 0.)

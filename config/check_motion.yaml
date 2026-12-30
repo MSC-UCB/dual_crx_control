@@ -9,9 +9,9 @@
 # Test poses. "default" is config/initial_pose.yaml. The check starts at the default
 # pose and moves between poses with move_to_default_pose.py --pose <name>.
 poses:
-  l_shape:                 # J2 vertical, forearm horizontal, wrist as in the default pose
-    left: [0, 0, 0, 0, 60, 0]
-    right: [-90, 0, 180, 0, -60, 0]
+  bent:                    # upper arms 30 deg away from each other, forearms 30 deg down, wrist as in the default pose
+    left: [0, -30, -30, -90, -90, 0]
+    right: [0, 30, 210, 90, 90, 0]
 pose_tolerance_deg: 0.5    # both arms must be this close to the pose before every case
 
 # One entry per test motion. joint_sine: smooth sine with a 1 s amplitude ramp at each
@@ -48,7 +48,7 @@ tiers:
     dual: [sine_1deg_4s, step_1]
     all: [all_sine_1deg_4s]
   standard:
-    poses: [default, l_shape]
+    poses: [default, bent]
     single: [sine_1deg_4s, sine_5deg_4s, sine_5deg_1.2s, sine_2hz, sine_4hz, step_0.5, step_1, step_2, step_5]
     dual: [sine_1deg_4s, sine_5deg_4s, step_1, step_2]
     all: [all_sine_1deg_4s, all_sine_2deg_2s]
@@ -97,5 +97,5 @@ clearance:
 
 # Step sign per pose/arm(s)/joint, overriding the automatic choice (the side with
 # more clearance). Keys as in the case ids, e.g. default/left/J2 or
-# l_shape/left+right/J5; values 1 or -1. Cases that do not fit are still skipped.
+# bent/left+right/J5; values 1 or -1. Cases that do not fit are still skipped.
 step_directions: {}

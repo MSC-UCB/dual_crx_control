@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from dual_crx_control.robot import payload  # noqa: E402
 
-SHARPA_L = {'mass_kg': 1.30, 'cg_cm': [-0.078, -0.848, 8.944]}
+SHARPA_L = {'mass_kg': 1.30, 'cg_cm': [0.080, -0.848, 8.944]}
 OLD = {'mass_kg': 1.21, 'cg_cm': [-0.231, -1.019, 15.331]}
 ZERO = {'mass_kg': 0.0, 'cg_cm': [0.0, 0.0, 0.0]}
 
@@ -107,7 +107,7 @@ def config(**changes):
 def test_repo_config_values():
     c = payload.load_payload_config()
     assert c['left'] == {'schedule': 2, **SHARPA_L}
-    assert c['right'] == {'schedule': 2, 'mass_kg': 1.30, 'cg_cm': [0.078, 0.848, 8.944]}
+    assert c['right'] == {'schedule': 2, 'mass_kg': 1.30, 'cg_cm': [-0.080, -0.850, 8.944]}
 
 
 def test_parse_fanuc_numbers():
@@ -135,7 +135,7 @@ def test_renumbered_schedule_is_rejected_with_hint():
 
 
 def test_edited_values_rejected_and_override_checked():
-    fake = FakeRMI({2: {'mass_kg': 1.30, 'cg_cm': [-0.078, -0.848, 10.0]}})
+    fake = FakeRMI({2: {'mass_kg': 1.30, 'cg_cm': [0.080, -0.848, 10.0]}})
     with pytest.raises(RuntimeError, match='No schedule matches'):
         payload.verify([('left', '127.0.0.1')], config(), reader_factory=fake.reader)
     fake = FakeRMI({2: OLD, 3: SHARPA_L})

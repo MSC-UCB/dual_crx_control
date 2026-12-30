@@ -56,10 +56,6 @@ def main():
                                    '--repeats', '2', '--initial-hold', '.1', '--final-hold', '.1'], False),
         ('sine', 'cartesian_sine.py', [*cart, '--amplitude-m', '.002', '--period', '2', '--ramp-time', '.3'], False),
         ('circle', 'cartesian_circle.py', [*cart, '--radius-m', '.002', '--period', '2'], False),
-        # The facing approach is long; at 0.8 rad/s the default quintic interpolator lags the
-        # streamed targets by ~6 deg (jerk-limited rest-to-rest segments), beyond the 0.1 rad
-        # approach tracking check. 0.3 rad/s keeps the lag near 2.5 deg.
-        ('facing', 'facing_circle.py', [*cart, '--period', '3', '--initial-max-velocity', '.3'], False),
     ]
     reports = []
     for label, executable, args, interrupt in cases:
@@ -122,7 +118,7 @@ def main():
                     q = [[float(row[f'J{i}_rad']) for i in range(1, 7)] for row in rows
                          if row['arm'] == arm and row['source'] == 'target']
                     assert np.allclose(q[0], q[-1], atol=1e-12), 'Finite motion did not return to start'
-            if label in ('sine', 'circle', 'facing'):
+            if label in ('sine', 'circle'):
                 tcp = list(csvs[0].parent.glob('*.json'))
                 assert len(tcp) == 1, f'Missing TCP metadata: {folder}'
                 data = json.loads(tcp[0].read_text())
@@ -138,7 +134,7 @@ def main():
             for stream in streams:
                 stream.close()
     (root / 'summary.json').write_text(json.dumps(reports, indent=2) + '\n')
-    print('All seven ROS mock scenarios passed.', flush=True)
+    print('All six ROS mock scenarios passed.', flush=True)
 
 
 if __name__ == '__main__':

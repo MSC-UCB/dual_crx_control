@@ -44,7 +44,7 @@ def parse_args(argv=None):
         description='Acceptance check of both arms on the running launch: every joint, sines and steps, '
                     'one or two poses. See docs/hardware/real_robot_checklist.md step 4.')
     parser.add_argument('--tier', default='quick', help='quick (about 2.5 min) or standard (about 47 min)')
-    parser.add_argument('--poses', nargs='+', help='Only these poses of the tier (default, l_shape)')
+    parser.add_argument('--poses', nargs='+', help='Only these poses of the tier (default, bent)')
     parser.add_argument('--arms', nargs='+', choices=mc.SIDES, default=list(mc.SIDES))
     parser.add_argument('--joints', nargs='+', type=int, choices=range(1, 7), default=list(range(1, 7)))
     parser.add_argument('--skip', nargs='+', default=[], metavar='CASE', help='Leave out these case names')

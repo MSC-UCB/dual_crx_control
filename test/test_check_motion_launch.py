@@ -4,7 +4,7 @@
 
 Starts dual_arm.launch.py mock:=true in a private ROS domain, then runs the installed
 check_motion.py --mock: a dry run, a small standard selection that moves to the
-L pose and back, and a run interrupted with SIGINT.
+bent pose and back, and a run interrupted with SIGINT.
 """
 from contextlib import contextmanager
 import json
@@ -79,18 +79,18 @@ def test_check_motion_on_mock(tmp_path):
         assert '264 case(s) to run, 4 skipped' in dry.stdout and 'table clearance' in dry.stdout
         assert not (tmp_path / 'runs').exists()
 
-        # Left J1 and right J1 alone, then both, at the L pose: moves there and back.
+        # Left J1 and right J1 alone, then both, at the bent pose: moves there and back.
         only = ['sine_5deg_4s', 'sine_5deg_1.2s', 'sine_2hz', 'step_0.5', 'step_1', 'step_2', 'step_5']
-        done = check_motion(tmp_path, '--tier', 'standard', '--poses', 'l_shape', '--joints', '1',
+        done = check_motion(tmp_path, '--tier', 'standard', '--poses', 'bent', '--joints', '1',
                             '--skip', *only)
         folder, data = suite(tmp_path)
         assert done.returncode == 0, done.stdout[-4000:] + done.stderr[-2000:]
         assert [r['id'] for r in data['results']] == [
-            'l_shape/left/J1/sine_1deg_4s', 'l_shape/left/J1/sine_4hz', 'l_shape/right/J1/sine_1deg_4s',
-            'l_shape/right/J1/sine_4hz', 'l_shape/left+right/J1/sine_1deg_4s']
+            'bent/left/J1/sine_1deg_4s', 'bent/left/J1/sine_4hz', 'bent/right/J1/sine_1deg_4s',
+            'bent/right/J1/sine_4hz', 'bent/left+right/J1/sine_1deg_4s']
         assert all(r['executed'] and r['level'] == 'PASS' for r in data['results']), \
             [(r['id'], [c for c in r['checks'] if c['level'] != 'PASS']) for r in data['results']]
-        assert [m['to'] for m in data['pose_moves']] == ['l_shape', 'default']
+        assert [m['to'] for m in data['pose_moves']] == ['bent', 'default']
         assert data['verdict']['level'] == 'PASS' and data['mock'] and not data['baseline_used']
         for r in data['results']:
             assert (folder / r['report']).is_file() and r['metrics']['gain'] == pytest.approx(1., abs=.02)
@@ -103,9 +103,9 @@ def test_check_motion_on_mock(tmp_path):
         # Per-arm checks name their arm; checks of the whole case have none.
         assert {c['arm'] for c in dual if c['code'] == 'A8'} == {'left', 'right'}
         assert all(c['arm'] is None for c in dual if c['code'] in ('A1', 'A4'))
-        assert mc.overview(data['results'])['l_shape']['arms'] == {'left': {1: 'PASS'}, 'right': {1: 'PASS'}}
+        assert mc.overview(data['results'])['bent']['arms'] == {'left': {1: 'PASS'}, 'right': {1: 'PASS'}}
         html = (folder / 'report.html').read_text()
-        assert '/*__DATA__*/null' not in html and 'l_shape/left/J1/sine_1deg_4s' in html
+        assert '/*__DATA__*/null' not in html and 'bent/left/J1/sine_1deg_4s' in html
         assert 'Result: PASS' in done.stdout
 
         # SIGINT during a case: the sine ramps back, the check stops and keeps its results.

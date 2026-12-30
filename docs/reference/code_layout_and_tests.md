@@ -24,7 +24,7 @@ and is planned to move to its own package, `dual_crx_admittance`
 | Folder | Content |
 | --- | --- |
 | `launch/` | Launch files |
-| `config/` | Controllers, initial pose, payload, status reader, facing-circle preset |
+| `config/` | Controllers, initial pose, payload, status reader |
 | `urdf/` | Two-arm model with base placements and TCP offsets |
 | `scripts/` | Entry points, installed for `ros2 run` (see below) |
 | `src/dual_crx_control/` | Python package with the actual implementation |
@@ -43,13 +43,13 @@ scripts/
     check_payload.py, check_contact_stop.py, calibrate_arm_bases.py
   preplanned_trajectory/   test motions
     joint_sine.py, joint_step.py, cartesian_sine.py, cartesian_circle.py,
-    facing_circle.py, cartesian_probe.py
+    cartesian_probe.py
   teleop/                  interactive control
     keyboard_control.py, admittance_hand_guiding.py
   analysis/                recording and evaluation
     record_joint_streams.py, analyze_latency.py, make_report.py, live_wrench.py
   dev/                     offline development tools
-    smoke_motion.py, search_facing_circle.py, evaluate_quintic.py
+    smoke_motion.py, evaluate_quintic.py
 ```
 
 Python package `dual_crx_control`:
@@ -115,11 +115,8 @@ New tests go in `test/` and must be registered in `CMakeLists.txt`.
 Run from the package folder after sourcing the workspace.
 
 ```bash
-# End-to-end software scenarios (sine, Ctrl+C, Cartesian, circles) on an ideal mock robot
+# End-to-end software scenarios (sine, Ctrl+C, Cartesian sine and circle) on an ideal mock robot
 ROS_DOMAIN_ID=177 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 scripts/dev/smoke_motion.py
-
-# Offline search for well-conditioned facing-circle placements; writes suggested YAML
-python3 scripts/dev/search_facing_circle.py --gap 0.2
 
 # Compare interpolation methods offline (see interpolation_methods.md)
 python3 scripts/dev/evaluate_quintic.py
@@ -136,7 +133,7 @@ None of these start a FANUC driver or move a robot.
 | `dual_test3_sychronized_motion_infinite.py` | `joint_sine.py --arms left right --continuous` |
 | `dual_test_5_cartesion_sychro_motion.py` | `cartesian_sine.py` |
 | `dual_test_6_cartesian_circle_motion.py` | `cartesian_circle.py` |
-| `dual_test_7_cartesian_facing_circle_motion.py` | `facing_circle.py` |
+| `dual_test_7_cartesian_facing_circle_motion.py`, `facing_circle.py` | Removed |
 | `simple_motion.py` | `joint_step.py`, or `move_to_default_pose.py` |
 | `dual_arm_teleop.launch.py`, `teleop_bridge`, `/teleop/*` | `dual_arm.launch.py` + `/crx5ia/joint_targets` |
 

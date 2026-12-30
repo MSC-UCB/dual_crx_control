@@ -17,7 +17,7 @@ from dual_crx_control.robot import initial_pose
 
 def test_source_pose_and_independent_copies():
     assert initial_pose.initial_pose_path() == ROOT / 'config/initial_pose.yaml'
-    expected = {'left': [0, 30, -30, 0, 60, 0], 'right': [-90, -30, 210, 0, -60, 0]}
+    expected = {'left': [0, 0, 0, -90, -90, 0], 'right': [0, 0, 180, 90, 90, 0]}
     assert initial_pose.load_initial_degrees() == expected
     first = initial_pose.load_initial_degrees()
     first['left'][0] = 99
