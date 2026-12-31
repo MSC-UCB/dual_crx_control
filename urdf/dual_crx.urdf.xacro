@@ -11,10 +11,10 @@
   <xacro:arg name="right_xyz" default="0.03340744 -0.99546257 0.01093060"/>
   <xacro:arg name="right_rpy" default="0.01335405 -0.02065696 -1.54875984"/>
   -->
-  <!-- v2 installation: both bases face the same way, about 1.15 m apart along the left base's
-       X axis. The distance is a rough measurement, the rest design values; not calibrated yet (scripts/setup/calibrate_arm_bases.py). -->
-  <xacro:arg name="right_xyz" default="1.15 0 0"/>
-  <xacro:arg name="right_rpy" default="0 0 0"/>
+  <!-- v2 five-point calibration, 2026-12-30 (scripts/setup/calibrate_arm_bases.py).
+       Previous estimate was xyz="1.15 0 0" and rpy="0 0 0". -->
+  <xacro:arg name="right_xyz" default="1.18213613 0.02223341 0.01111436"/>
+  <xacro:arg name="right_rpy" default="0.00666727 -0.01372261 0.01192895"/>
   <xacro:arg name="table_collision_size" default="0.30"/>
 
   <xacro:include filename="$(find fanuc_crx_description)/urdf/crx5ia_urdf_macro.xacro"/>
